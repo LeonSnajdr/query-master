@@ -4,6 +4,7 @@ import { computed, nextTick, shallowRef, useTemplateRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { errorMessage } from "@/api";
 import type { Profile } from "@/api";
+import ConnectionAddress from "@/components/ConnectionAddress.vue";
 import ContextMenu from "@/components/ContextMenu.vue";
 import DropMenu from "@/components/DropMenu.vue";
 import IconButton from "@/components/IconButton.vue";
@@ -128,6 +129,21 @@ function noteEntries(at: TreeSelection): MenuEntry[] {
 const listOpen = shallowRef(false);
 const searching = shallowRef(false);
 const search = shallowRef("");
+const treeSearchInput = useTemplateRef("treeSearchInput");
+
+/** Shows the search over the tree with the focus in it, so typing filters at once. */
+function openSearch() {
+    searching.value = true;
+    void nextTick(() => treeSearchInput.value?.focus());
+}
+
+/** The search button: opens the search, or closes it and forgets the term. */
+function toggleSearch() {
+    search.value = "";
+    if (searching.value) searching.value = false;
+    else openSearch();
+}
+
 /** Connections in the tree: open ones, and those being opened or that failed. */
 const connected = computed(() => connections.profiles.filter(profile => connections.inTree(profile.id)));
 
@@ -614,7 +630,7 @@ function openTreeSpaceMenu(event: MouseEvent) {
         "separator",
         { label: t("tree.refreshAll"), icon: "i-lucide-refresh-cw", action: () => void actions.refreshMany(rows), disabled: rows.length === 0 },
         { label: t("tree.collapse"), icon: "i-lucide-chevrons-down-up", command: "tree.collapse", action: () => connections.collapseAll(), disabled: rows.length === 0 },
-        { label: t("tree.search"), icon: "i-lucide-search", action: () => (searching.value = true), disabled: rows.length === 0 },
+        { label: t("tree.search"), icon: "i-lucide-search", action: openSearch, disabled: rows.length === 0 },
         "separator",
         { label: t("import.menu"), icon: "i-lucide-download", command: "import.wizard", action: () => actions.importWizard(first), disabled: first === undefined },
         "separator",
@@ -1379,7 +1395,7 @@ defineExpose({
             </DropMenu>
             <span class="toolbar-rule" />
             <IconButton
-                @click="searching = !searching; search = ''"
+                @click="toggleSearch()"
                 :active="searching"
                 :disabled="connected.length === 0"
                 :label="$t('tree.search')"
@@ -1389,10 +1405,11 @@ defineExpose({
 
         <input
             v-if="searching"
+            ref="treeSearchInput"
             v-model="search"
             :aria-label="$t('tree.search')"
             :placeholder="$t('tree.search')"
-            class="mx-4 mt-1 h-7 px-2 rounded-sm bg-surface-variant border border-divider outline-none focus:border-primary text-[13px] text-on-surface-strong"
+            class="mx-4 mt-1 h-7 shrink-0 px-2 rounded-sm bg-surface-variant border border-divider outline-none focus:border-primary text-[13px] text-on-surface-strong"
             data-testid="tree-search"
             type="search"
         />
@@ -1510,8 +1527,7 @@ defineExpose({
                         />
                         <span class="truncate text-on-surface-strong">{{ profile.name }}</span>
                         <NoteMarks :place="{ connectionId: profile.id }" />
-                        <span class="truncate italic text-on-surface-variant">{{ profile.address.replace(/^mongodb(\+srv)?:\/\//, "") }}</span>
-                        <span class="grow" />
+                        <ConnectionAddress :address="profile.address" />
                         <span
                             class="shrink-0 text-[11px] text-on-surface-variant"
                             data-testid="connection-version"
