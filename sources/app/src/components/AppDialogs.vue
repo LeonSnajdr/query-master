@@ -2,7 +2,7 @@
 import { ButtonContent, ButtonRoot, DialogClose, DialogContent, DialogDescription, DialogRoot, DialogTitle } from "@vuetify/v0";
 import { computed, shallowRef, watch } from "vue";
 import { namesAsChoices } from "@/choice";
-import FormError from "@/components/FormError.vue";
+import SectionMessage from "@/components/SectionMessage.vue";
 import ChoiceField from "@/components/ChoiceField.vue";
 import CodeEditor from "@/components/CodeEditor.vue";
 import CollectionDialog from "@/components/CollectionDialog.vue";
@@ -104,6 +104,10 @@ function copyText() {
                 <DialogTitle class="dialog-title">
                     {{ state.prompt.title }}
                 </DialogTitle>
+                <SectionMessage
+                    :text="textError"
+                    data-testid="text-error"
+                />
                 <div
                     v-if="state.prompt.suggestions"
                     class="flex flex-col gap-1.5"
@@ -371,10 +375,7 @@ function copyText() {
                             <CopiedLabel :copied />
                         </ButtonContent>
                     </ButtonRoot>
-                    <FormError
-                        :text="textError"
-                        data-testid="text-error"
-                    />
+                    <span class="grow" />
                     <DialogClose class="btn-ghost">
                         {{ $t(state.text.action ? "action.cancel" : "action.close") }}
                     </DialogClose>

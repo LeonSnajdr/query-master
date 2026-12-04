@@ -3,7 +3,7 @@ import { ButtonContent, ButtonRoot, DialogClose, DialogContent, DialogRoot, Dial
 import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { backend, errorMessage } from "@/api";
-import FormError from "@/components/FormError.vue";
+import SectionMessage from "@/components/SectionMessage.vue";
 import CodeEditor from "@/components/CodeEditor.vue";
 import ChoiceField from "@/components/ChoiceField.vue";
 import CollationFields from "@/components/CollationFields.vue";
@@ -165,6 +165,10 @@ async function save() {
                 <DialogTitle class="dialog-title text-[21px]!">
                     {{ title }}
                 </DialogTitle>
+                <SectionMessage
+                    :text="error"
+                    data-testid="collection-error"
+                />
 
                 <label class="flex items-center gap-3">
                     <span class="w-14 text-[13px]">{{ $t("connection.field.name") }}:</span>
@@ -323,10 +327,7 @@ async function save() {
                 </TabsRoot>
 
                 <div class="flex justify-end gap-2">
-                    <FormError
-                        :text="error"
-                        data-testid="collection-error"
-                    />
+                    <span class="grow" />
                     <ButtonRoot
                         @click="save"
                         :disabled="busy || !name.trim()"

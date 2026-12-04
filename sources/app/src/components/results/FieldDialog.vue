@@ -3,7 +3,7 @@ import { ButtonContent, ButtonRoot, DialogClose, DialogContent, DialogRoot, Dial
 import { computed, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import ChoiceField from "@/components/ChoiceField.vue";
-import FormError from "@/components/FormError.vue";
+import SectionMessage from "@/components/SectionMessage.vue";
 import { DRAFT_TYPES, EMPTY_TYPES, fromDraft, toDraft } from "@/shell/edit";
 import type { Json, ValueType } from "@/shell/ejson";
 import { FIELD_CONDITIONS, hasCondition, joinPath, nameProblem, scopesFor } from "@/shell/fields";
@@ -124,6 +124,10 @@ async function save() {
                 <DialogTitle class="dialog-title">
                     {{ $t(`field.title.${request.mode}`) }}
                 </DialogTitle>
+                <SectionMessage
+                    :text="error"
+                    data-testid="field-error"
+                />
                 <p
                     v-if="request.mode === 'remove'"
                     class="m-0 text-[13px]"
@@ -191,10 +195,7 @@ async function save() {
                     </span>
                 </div>
                 <div class="flex gap-2">
-                    <FormError
-                        :text="error"
-                        data-testid="field-error"
-                    />
+                    <span class="grow" />
                     <DialogClose class="btn-ghost">
                         {{ $t("action.cancel") }}
                     </DialogClose>

@@ -324,8 +324,8 @@ export function useActions() {
         if (!index || at?.database === undefined || at.collection === undefined || at.index === undefined || !writable(at)) return;
         const hidden = index.hidden !== true;
         if (await command(at.connectionId, at.database, { collMod: at.collection, index: { name: at.index, hidden } })) {
+            // The tree marks the index as hidden: that is the answer, no message.
             await connections.loadIndexes(at.connectionId, at.database, at.collection).catch(report);
-            notices.answer(t(hidden ? "index.hidden" : "index.shown", { name: at.index }));
         }
     }
 
@@ -463,7 +463,7 @@ export function useActions() {
         connections.selected = kind === "index" ? { connectionId: first.connectionId, database: first.database, collection: first.collection } : kind === "collection" ? { connectionId: first.connectionId, database: first.database } : { connectionId: first.connectionId };
         if (kind === "index") await connections.loadIndexes(first.connectionId, first.database!, first.collection!).catch(report);
         else await connections.loadDatabases(first.connectionId).catch(report);
-        if (dropped > 0) notices.answer(t("tree.dropped", { count: dropped }, dropped));
+        if (dropped > 0) notices.notify({ kind: "success", title: t("tree.dropped", { count: dropped }, dropped) });
     }
 
     /** Each collection in a tab of its own, as a double click on each would. */

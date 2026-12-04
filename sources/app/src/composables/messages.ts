@@ -5,7 +5,7 @@ import type { Message } from "@/shell/message";
 
 /** The messages of work the user stopped: not an error. */
 const STOPPED = new Set(["error.transfer.stopped", "error.script.stopped"]);
-/** The user said no when asked before a write: a word in the status bar. */
+/** The user said no when asked before a write: they just answered, nothing to say. */
 const CANCELLED = "error.write.cancelled";
 /** A lock that refused a change: a note, nothing went wrong. */
 const LOCKED = new Set(["error.plan.readonly", "error.plan.readonlyTree"]);
@@ -22,7 +22,8 @@ export function useMessages() {
     /**
      * Shows what went wrong as a card, with a way to copy the text: for what has no place of its
      * own to show it (a dialog, the result of a tab and the pages show their errors themselves).
-     * Work stopped on purpose, a write said no to and a lock are no error: that is said briefly, and the card goes by itself.
+     * Work stopped on purpose and a lock are no error: that is said briefly, and the card goes by itself;
+     * a write said no to is not said at all. An error's card stays until it is closed.
      */
     function report(error: unknown): void {
         tell(errorMessage(error));
@@ -32,7 +33,6 @@ export function useMessages() {
     function tell(message: string | Message): void {
         const text = say(message);
         if (typeof message !== "string" && message.key === CANCELLED) {
-            notices.answer(text, "info");
             return;
         }
         if (typeof message !== "string" && (STOPPED.has(message.key) || LOCKED.has(message.key))) {

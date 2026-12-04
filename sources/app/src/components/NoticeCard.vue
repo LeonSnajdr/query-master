@@ -38,6 +38,13 @@ onMounted(() => {
     if (props.paused) timer.pause();
 });
 watch(() => props.paused, paused => (paused ? timer.pause() : timer.resume()));
+// Work that settled into its outcome gets the outcome's time from then on.
+watch(() => props.notice.lifetime, (lifetime) => {
+    timer.stop();
+    if (lifetime <= 0) return;
+    timer.start();
+    if (props.paused) timer.pause();
+});
 
 /** What is left of the card's time, for the thin line at its foot. */
 const left = computed(() => (props.notice.lifetime > 0 ? timer.remaining.value / props.notice.lifetime : 1));
@@ -56,7 +63,7 @@ useResizeObserver(card, (entries) => {
         :class="[notice.kind === 'error' ? 'border-error/45' : 'border-divider', notice.lifetime > 0 ? 'pb-3.5' : '']"
         :data-kind="notice.kind"
         :role="notice.kind === 'error' ? 'alert' : 'status'"
-        class="relative overflow-hidden grid grid-cols-[1rem_1fr_auto] gap-x-2.5 gap-y-0.5 items-start pl-3 pr-2 py-2.5 rounded-lg bg-dock border shadow-[0_8px_24px_rgb(0_0_0/0.45)] text-[13px]"
+        class="relative overflow-hidden grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-2.5 gap-y-0.5 items-start pl-3 pr-2 py-2.5 rounded-lg bg-dock border shadow-[0_8px_24px_rgb(0_0_0/0.45)] text-[13px]"
         data-testid="notice"
     >
         <span
@@ -64,7 +71,7 @@ useResizeObserver(card, (entries) => {
             class="size-4 mt-px"
         />
         <span
-            class="min-w-0 text-on-surface-strong break-words"
+            class="min-w-0 text-on-surface-strong [overflow-wrap:anywhere]"
             data-testid="notice-title"
         >{{ notice.title }}</span>
         <button
@@ -78,7 +85,7 @@ useResizeObserver(card, (entries) => {
         </button>
         <span
             v-if="notice.detail"
-            class="col-start-2 col-span-2 text-[12px] text-on-surface-variant break-words whitespace-pre-line line-clamp-4"
+            class="col-start-2 col-span-2 text-[12px] text-on-surface-variant [overflow-wrap:anywhere] whitespace-pre-line line-clamp-4"
         >{{ notice.detail }}</span>
         <div
             v-if="notice.kind === 'progress'"

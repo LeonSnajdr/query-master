@@ -50,7 +50,7 @@ const props = defineProps<{
 
 const VIEWS: ResultView[] = ["tree", "table", "json", "plan"];
 
-const { t } = useI18n();
+const { locale, t } = useI18n();
 const { say, report, tell } = useMessages();
 const dialogs = useDialogs();
 const keymap = useKeymap();
@@ -417,8 +417,8 @@ async function submitField(change: FieldChange, scope: FieldScope, condition: Fi
 
 async function copy(text: string) {
     try {
+        // From the context menu: the menu closes, nothing else is said (as in VS Code).
         await navigator.clipboard.writeText(text);
-        notices.answer(t("action.copied"));
     } catch (error) {
         report(error);
     }
@@ -573,22 +573,51 @@ async function importShown() {
     }
 }
 
-async function countDocuments() {
+/**
+ * How many documents the query matches in all, counted on request (as DataGrip's "of ?"): shown
+ * beside the range, where it was asked for, until the next run. Paging keeps it.
+ */
+interface Total {
+    plan: unknown;
+    state: "counting" | "counted" | "uncountable" | "failed";
+    count?: number;
+}
+const total = shallowRef<Total>();
+const totalNow = computed(() => (total.value && total.value.plan === tab.value.plan ? total.value : undefined));
+/** The mark in place of the total: one box for "?", the spinner and the symbols, so nothing moves. */
+const totalMark = computed(() => {
+    switch (totalNow.value?.state) {
+        case "counting": return { icon: "i-lucide-loader-circle animate-spin text-primary", title: t("result.counting") };
+        case "uncountable": return { icon: "i-lucide-info", title: t("result.notCountable") };
+        case "failed": return { icon: "i-lucide-triangle-alert text-warning", title: t("result.countFailed") };
+        default: return { icon: undefined, title: t("result.count") };
+    }
+});
+
+/** Counts once per run; the answer stays beside the range, a failure also as a card with the cause. */
+async function countAll(): Promise<number | undefined> {
+    const plan = tab.value.plan;
+    if (totalNow.value?.state === "counted") return totalNow.value.count;
+    total.value = { plan, state: "counting" };
     try {
         const count = await tabs.count(tab.value);
-        notices.answer(count === undefined ? t("result.notCountable") : t("result.counted", { count }, count));
+        total.value = { plan, state: count === undefined ? "uncountable" : "counted", count };
+        return count;
     } catch (error) {
-        report(error);
+        total.value = { plan, state: "failed" };
+        throw error;
     }
+}
+
+async function countDocuments() {
+    if (totalNow.value?.state === "counting") return;
+    await countAll().catch(report);
 }
 
 async function lastPage() {
     try {
-        const count = await tabs.count(tab.value);
-        if (count === undefined) {
-            notices.answer(t("result.notCountable"));
-            return;
-        }
+        const count = await countAll();
+        if (count === undefined) return;
         const size = tab.value.pageSize;
         await tabs.showPage(tab.value, Math.max(0, Math.floor((count - 1) / size) * size));
     } catch (error) {
@@ -955,9 +984,39 @@ provideResultContext({ editable, selected, selectedPath, marked, choose, fold, p
             </ButtonRoot>
             <span
                 v-if="result && !failure"
-                class="pr-3 shrink-0 whitespace-nowrap text-xs text-on-surface-variant tabular-nums"
+                class="pr-3 shrink-0 inline-flex items-center gap-1 whitespace-nowrap text-xs text-on-surface-variant tabular-nums"
                 data-testid="result-range"
-            >{{ rangeText }}</span>
+            >
+                <span>{{ rangeText }}</span>
+                <!-- The total in all: "?" until asked for, the spinner in the same box while counting. -->
+                <template v-if="collection !== undefined && rows.length > 0 && rows.length === result.items.length">
+                    <span>{{ $t("result.of") }}</span>
+                    <span
+                        v-if="totalNow?.state === 'counted'"
+                        :title="$t('result.counted', { count: totalNow.count }, totalNow.count ?? 0)"
+                        class="text-on-surface-strong"
+                        data-testid="result-total"
+                    >{{ totalNow.count?.toLocaleString(locale) }}</span>
+                    <ButtonRoot
+                        v-else
+                        @click="countDocuments"
+                        :aria-label="totalMark.title"
+                        :disabled="totalNow?.state === 'counting' || totalNow?.state === 'uncountable'"
+                        :title="totalMark.title"
+                        class="size-4 inline-flex items-center justify-center rounded-sm text-primary enabled:hover:bg-on-surface/10 disabled:cursor-default"
+                        data-testid="result-total-count"
+                    >
+                        <span
+                            v-if="totalMark.icon"
+                            :class="totalMark.icon"
+                            class="size-3.5"
+                        />
+                        <ButtonContent v-else>
+                            ?
+                        </ButtonContent>
+                    </ButtonRoot>
+                </template>
+            </span>
             <ToggleGroup
                 v-model="tab.view"
                 :label="$t('view.label')"

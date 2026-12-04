@@ -8,7 +8,6 @@ import AppDialogs from "@/components/AppDialogs.vue";
 import NoticeBell from "@/components/NoticeBell.vue";
 import NoticeStack from "@/components/NoticeStack.vue";
 import StagesPanel from "@/components/StagesPanel.vue";
-import StatusMessage from "@/components/StatusMessage.vue";
 import ConnectionDock from "@/components/ConnectionDock.vue";
 import DragGhost from "@/components/DragGhost.vue";
 import ContextMenu from "@/components/ContextMenu.vue";
@@ -453,7 +452,6 @@ onMounted(async () => {
                 <span class="text-on-surface-variant">»</span>
                 <span class="truncate">{{ fieldPath }}</span>
             </span>
-            <StatusMessage />
             <span class="grow" />
             <span
                 v-if="tabs.active?.result"

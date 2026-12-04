@@ -95,13 +95,15 @@ function time(at: Date): string {
                 data-testid="notice-count"
             >{{ count > 99 ? "99+" : count }}</span>
         </PopoverActivator>
-        <!-- In the cards' place: their width, and as far above the status bar (its foot 36px off the window's). -->
+        <!-- In the cards' place: their width, and as far above the status bar (its foot 36px off the window's).
+             Only the list scrolls: the popover itself never (no second scrollbar), the column is never
+             higher than the room above the bell, and long words wrap instead of widening it. -->
         <PopoverContent
-            class="[margin:0_0_0.625rem]! p-0 w-[min(calc(100vw-2.25rem),22rem)] rounded-sm bg-dock text-on-surface border border-divider shadow-[0_6px_20px_rgb(0_0_0/0.4)]"
+            class="[margin:0_0_0.625rem]! p-0 overflow-hidden! w-[min(calc(100vw-2.25rem),22rem)] rounded-sm bg-dock text-on-surface border border-divider shadow-[0_6px_20px_rgb(0_0_0/0.4)]"
             positionArea="top span-left"
         >
             <div
-                class="flex flex-col max-h-[min(70vh,28rem)] text-[13px]"
+                class="flex flex-col max-h-[min(70vh,28rem,calc(100dvh-4rem))] text-[13px]"
                 data-testid="notice-center"
             >
                 <header class="shrink-0 flex items-center gap-2 pl-3 pr-1.5 py-1.5 border-b border-divider">
@@ -125,12 +127,12 @@ function time(at: Date): string {
                 <ul
                     v-else
                     ref="list"
-                    class="m-0 p-0 py-1 list-none overflow-y-auto"
+                    class="min-h-0 m-0 p-0 py-1 list-none overflow-y-auto overflow-x-hidden"
                 >
                     <li
                         v-for="notice in entries"
                         :key="notice.id"
-                        class="group grid grid-cols-[1rem_1fr_auto_1.25rem] gap-x-2.5 gap-y-0.5 items-start pl-3 pr-1.5 py-1.5 hover:bg-on-surface/5"
+                        class="group grid grid-cols-[1rem_minmax(0,1fr)_auto_1.25rem] gap-x-2.5 gap-y-0.5 items-start pl-3 pr-1.5 py-1.5 hover:bg-on-surface/5"
                         data-testid="notice-entry"
                     >
                         <span
@@ -139,7 +141,7 @@ function time(at: Date): string {
                         />
                         <span
                             :class="fresh.has(notice.id) ? 'font-semibold' : ''"
-                            class="min-w-0 text-on-surface-strong break-words"
+                            class="min-w-0 text-on-surface-strong [overflow-wrap:anywhere]"
                         >{{ notice.title }}</span>
                         <span class="text-[11px] tabular-nums text-on-surface-variant mt-0.5">{{ time(notice.at) }}</span>
                         <button
@@ -154,7 +156,7 @@ function time(at: Date): string {
                         </button>
                         <span
                             v-if="notice.detail"
-                            class="col-start-2 col-span-3 text-[12px] text-on-surface-variant break-words"
+                            class="col-start-2 col-span-3 text-[12px] text-on-surface-variant [overflow-wrap:anywhere] whitespace-pre-line"
                         >{{ notice.detail }}</span>
                         <div
                             v-if="notice.actions.length > 0"

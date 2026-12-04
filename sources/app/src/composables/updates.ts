@@ -17,25 +17,38 @@ export function useUpdates() {
     const { t } = useI18n();
     const notices = useNotices();
 
-    /** `quiet`: at the start, nothing is said when there is no update or the check fails. */
+    /**
+     * Asked for, the card shows at once ("Checking for updates …") and turns into the outcome in
+     * place: up to date (goes by itself), a newer version (stays, with "Install") or the failure
+     * (stays until closed, with "Try again"). `quiet`: at the start, only a newer version is said.
+     */
     async function checkForUpdate(quiet = false): Promise<void> {
         if (!inApp || checking.value) return;
         checking.value = true;
+        const work = quiet ? undefined : notices.progress(t("update.checking"), "");
         try {
             const update = await check();
-            if (!update) {
-                if (!quiet) notices.answer(t("update.latest"));
-                return;
-            }
-            notices.notify({
-                kind: "info",
-                title: t("update.available", { version: update.version }),
-                detail: update.body || undefined,
-                sticky: true,
-                actions: [{ label: t("update.install"), run: () => install(update) }]
-            });
+            const outcome = update
+                ? {
+                        kind: "info" as const,
+                        title: t("update.available", { version: update.version }),
+                        detail: update.body || undefined,
+                        sticky: true,
+                        actions: [{ label: t("update.install"), run: () => install(update) }]
+                    }
+                : { kind: "success" as const, title: t("update.latest"), detail: t("help.version", { version: __APP_VERSION__ }) };
+            if (work) work.settle(outcome);
+            else if (update) notices.notify(outcome);
         } catch (error) {
-            if (!quiet) notices.notify({ kind: "error", title: t("update.failed"), detail: String(error) });
+            work?.settle({
+                kind: "error",
+                title: t("update.failed"),
+                detail: String(error),
+                actions: [
+                    { label: t("action.tryAgain"), run: () => checkForUpdate() },
+                    { label: t("action.copy"), run: () => navigator.clipboard.writeText(String(error)), keep: true, copies: true }
+                ]
+            });
         } finally {
             checking.value = false;
         }
@@ -54,7 +67,12 @@ export function useUpdates() {
             });
             await relaunch();
         } catch (error) {
-            notices.notify({ kind: "error", title: t("update.failed"), detail: String(error) });
+            notices.notify({
+                kind: "error",
+                title: t("update.installFailed", { version: update.version }),
+                detail: String(error),
+                actions: [{ label: t("action.copy"), run: () => navigator.clipboard.writeText(String(error)), keep: true, copies: true }]
+            });
         } finally {
             work.finish();
         }

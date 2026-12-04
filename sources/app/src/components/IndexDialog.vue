@@ -4,7 +4,7 @@ import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { backend, errorMessage } from "@/api";
 import { namesAsChoices } from "@/choice";
-import FormError from "@/components/FormError.vue";
+import SectionMessage from "@/components/SectionMessage.vue";
 import CodeEditor from "@/components/CodeEditor.vue";
 import IconButton from "@/components/IconButton.vue";
 import ChoiceField from "@/components/ChoiceField.vue";
@@ -149,6 +149,10 @@ async function save() {
                 <DialogTitle class="dialog-title text-[21px]!">
                     {{ title }}
                 </DialogTitle>
+                <SectionMessage
+                    :text="error ?? (shownProblems.join(' ') || undefined)"
+                    data-testid="index-error"
+                />
 
                 <div class="flex flex-col gap-1.5">
                     <span>{{ $t("indexDialog.fields") }}</span>
@@ -372,10 +376,7 @@ async function save() {
                 </TabsRoot>
 
                 <div class="flex justify-end gap-2">
-                    <FormError
-                        :text="error ?? (shownProblems.join(' ') || undefined)"
-                        data-testid="index-error"
-                    />
+                    <span class="grow" />
                     <ButtonRoot
                         @click="save"
                         :disabled="busy || problems.length > 0"

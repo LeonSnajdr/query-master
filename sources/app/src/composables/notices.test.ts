@@ -6,19 +6,20 @@ const notices = useNotices();
 beforeEach(() => {
     for (const task of notices.running.value) notices.state.notices.splice(notices.state.notices.indexOf(task), 1);
     notices.clear();
-    notices.state.status = undefined;
     notices.state.centerOpen = false;
 });
 
 describe("notices", () => {
-    it("shows work and problems as cards that go by themselves, problems a little later; sticky ones stay", () => {
+    it("shows work as cards that go by themselves, warnings a little later; errors and sticky ones stay", () => {
         const done = notices.notify({ kind: "success", title: "Export done" });
         const failed = notices.notify({ kind: "error", title: "Insert refused" });
         const kept = notices.notify({ kind: "info", title: "Pick a file", sticky: true });
         expect(notices.cards.value.map(notice => notice.title)).toEqual(["Pick a file", "Insert refused", "Export done"]);
         expect(done.lifetime).toBeGreaterThan(0);
-        expect(failed.lifetime).toBeGreaterThan(done.lifetime);
+        expect(notices.notify({ kind: "warning", title: "Read-only" }).lifetime).toBeGreaterThan(done.lifetime);
+        expect(failed.lifetime).toBe(0);
         expect(kept.lifetime).toBe(0);
+        notices.forget(notices.cards.value[0]!.id);
         expect(notices.unread.value).toHaveLength(3);
     });
 
@@ -48,12 +49,14 @@ describe("notices", () => {
         expect(notices.history.value.map(notice => notice.title)).toEqual(["Insert refused"]);
     });
 
-    it("answers a click in the status bar only, as read, and keeps it in the history", () => {
-        notices.answer("Copied");
-        expect(notices.cards.value).toHaveLength(0);
-        expect(notices.state.status).toMatchObject({ kind: "success", text: "Copied" });
-        expect(notices.history.value.map(notice => notice.title)).toEqual(["Copied"]);
-        expect(notices.unread.value).toHaveLength(0);
+    it("turns the card of work into its outcome, in place, and keeps the outcome in the history", () => {
+        const task = notices.progress("Checking for updates", "");
+        expect(notices.history.value).toHaveLength(0);
+        task.settle({ kind: "success", title: "Up to date" });
+        expect(notices.cards.value.map(notice => [notice.id, notice.kind, notice.title])).toEqual([[task.notice.id, "success", "Up to date"]]);
+        expect(task.notice.lifetime).toBeGreaterThan(0);
+        expect(notices.running.value).toHaveLength(0);
+        expect(notices.unread.value.map(notice => notice.title)).toEqual(["Up to date"]);
     });
 
     it("keeps a closed card in the history, and reading it there counts it as read", () => {

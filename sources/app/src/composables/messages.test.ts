@@ -13,7 +13,6 @@ const { report, tell } = useMessages();
 
 beforeEach(() => {
     notices.clear();
-    notices.state.status = undefined;
 });
 
 describe("messages", () => {
@@ -24,10 +23,15 @@ describe("messages", () => {
         expect(notices.cards.value[0]!.actions[0]!.copies).toBe(true);
     });
 
-    it("says a write the user said no to in the status bar only: no error", () => {
+    it("says nothing of a write the user said no to: they just answered", () => {
         tell({ key: "error.write.cancelled" });
         expect(notices.cards.value).toHaveLength(0);
-        expect(notices.state.status).toMatchObject({ kind: "info", text: "error.write.cancelled" });
+        expect(notices.history.value).toHaveLength(0);
+    });
+
+    it("keeps an error's card until it is closed", () => {
+        report(new Error("not authorized on shop"));
+        expect(notices.cards.value[0]!.lifetime).toBe(0);
     });
 
     it("shows a lock that refused a change as a note, not as an error", () => {

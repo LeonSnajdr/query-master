@@ -147,7 +147,7 @@ async function saveScript(ask = false) {
         await backend.writeTextFile(path, tab.value.text);
         tab.value.file = path;
         tab.value.fileText = tab.value.text;
-        notices.answer(t("script.saved", { name: fileName(path) }));
+        notices.notify({ kind: "success", title: t("script.saved", { name: fileName(path) }), detail: path });
         void recent.add(path).catch(report);
     } catch (error) {
         report(error);

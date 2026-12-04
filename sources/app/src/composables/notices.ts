@@ -22,7 +22,7 @@ export interface Notice {
     /** When it came, for the history. */
     at: Date;
     read: boolean;
-    /** Shown as a card at the bottom right; an answer to a click only goes to the status bar. */
+    /** Shown as a card at the bottom right (else only in the history behind the bell). */
     card: boolean;
     /** Its card made room for newer ones before it was read: counted below the cards as "more behind the bell". */
     bumped?: boolean;
@@ -34,10 +34,10 @@ export interface Notice {
 }
 
 /**
- * How long a card stays (as VS Code: a problem a little longer, but it goes as well; the bell keeps
- * it, red). Only work that runs, and what is `sticky`, stays until it is closed.
+ * How long a card stays. An error stays until it is closed (as JetBrains): it must not go by
+ * unseen. Work that runs, and what is `sticky`, stays as well.
  */
-const LIFETIME: Record<NoticeKind, number> = { success: 4000, info: 5000, warning: 12000, error: 15000, progress: 0 };
+const LIFETIME: Record<NoticeKind, number> = { success: 4000, info: 6000, warning: 12000, error: 0, progress: 0 };
 /** Cards at once; a newer one pushes the oldest into the history behind the bell, none waits. */
 export const VISIBLE_CARDS = 3;
 const HISTORY_LIMIT = 200;
@@ -47,16 +47,16 @@ let nextId = 1;
 const state = reactive({
     /** Newest first: the session's history, and the cards among them. */
     notices: [] as Notice[],
-    /** The answer to a click, shown in the status bar for a moment. */
-    status: undefined as { id: number; kind: NoticeKind; text: string } | undefined,
     /** The list behind the bell is open: no cards then (as VS Code), what comes goes into the list. */
     centerOpen: false
 });
 
 /**
- * The app's notices (plan 16, variant C): a card at the bottom right for the outcome of work and
- * for problems, a short answer in the status bar for a click, progress as a card with "Stop"
- * instead of a dialog, and everything of the session in the history behind the bell.
+ * The app's notices, for what has no place of its own in the window: a card at the bottom right for
+ * the outcome of work and for problems, progress as a card with "Stop" instead of a dialog, and
+ * everything of the session in the history behind the bell. The status bar shows state only, never
+ * a message; what a click on a visible thing answers is shown at that thing (a count beside the
+ * range of the result, "Copied" on the copy button), what a dialog answers in the dialog.
  */
 export function useNotices() {
     function add(input: { kind: NoticeKind; title: string; detail?: string; actions?: NoticeAction[]; sticky?: boolean }, card: boolean): Notice {
@@ -95,14 +95,6 @@ export function useNotices() {
         return add(input, true);
     }
 
-    /** The answer to what was just clicked ("Copied", "3 documents"): only the status bar and the history. */
-    function answer(title: string, kind: "success" | "info" = "success"): void {
-        const notice = add({ kind, title }, false);
-        // Seen where it shows: it does not count as unread behind the bell.
-        notice.read = true;
-        state.status = { id: notice.id, kind, text: title };
-    }
-
     /** A piece of work that runs, with a way to stop it (if it can be stopped); `finish` takes it away again. */
     function progress(title: string, detail: string, stop?: NoticeAction) {
         const notice = add({ kind: "progress", title, detail, actions: stop ? [{ ...stop, keep: true }] : [] }, true);
@@ -116,6 +108,21 @@ export function useNotices() {
             },
             finish() {
                 remove(notice.id);
+            },
+            /**
+             * The same card turns into the outcome (as VS Code's "Checking for updates…"): no second
+             * card, nothing moves. Unlike `finish`, the outcome stays in the history.
+             */
+            settle(outcome: { kind: Exclude<NoticeKind, "progress">; title: string; detail?: string; actions?: NoticeAction[]; sticky?: boolean }) {
+                notice.kind = outcome.kind;
+                notice.title = outcome.title;
+                notice.detail = outcome.detail;
+                notice.actions = outcome.actions ?? [];
+                notice.done = undefined;
+                notice.total = undefined;
+                notice.at = new Date();
+                notice.read = state.centerOpen;
+                notice.lifetime = outcome.sticky ? 0 : LIFETIME[outcome.kind];
             }
         };
     }
@@ -178,5 +185,5 @@ export function useNotices() {
     /** Pushed out by newer cards and not read yet. */
     const bumped = computed(() => state.notices.filter(notice => notice.bumped && !notice.read));
 
-    return { state, cards, history, unread, running, bumped, notify, answer, progress, dismiss, dismissAll, reopen, setCenterOpen, forget, markAllRead, clear };
+    return { state, cards, history, unread, running, bumped, notify, progress, dismiss, dismissAll, reopen, setCenterOpen, forget, markAllRead, clear };
 }

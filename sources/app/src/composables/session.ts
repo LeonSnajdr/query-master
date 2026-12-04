@@ -150,7 +150,7 @@ export function useSession() {
                         const count = restore(saved);
                         keeping = true;
                         save();
-                        notices.answer(t("session.restored", { count }, count));
+                        notices.notify({ kind: "success", title: t("session.restored", { count }, count) });
                     }
                 },
                 {

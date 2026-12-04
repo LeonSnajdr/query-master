@@ -6,7 +6,7 @@ import { errorMessage } from "@/api";
 import type { SavedQuery } from "@/api";
 import { namesAsChoices } from "@/choice";
 import ChoiceField from "@/components/ChoiceField.vue";
-import FormError from "@/components/FormError.vue";
+import SectionMessage from "@/components/SectionMessage.vue";
 import { useMessages } from "@/composables/messages";
 import { useNotices } from "@/composables/notices";
 import { draftOf, useQueriesStore } from "@/stores/queries";
@@ -78,7 +78,7 @@ async function save() {
             folder: folder.value.trim() || null,
             collection: hasCollection.value && scope.value === "collection" ? current.collection ?? null : null
         });
-        notices.answer(t("savedQuery.saved", { name: name.value.trim() }));
+        notices.notify({ kind: "success", title: t("savedQuery.saved", { name: name.value.trim() }) });
         open.value = false;
     } catch (cause) {
         error.value = say(errorMessage(cause));
@@ -92,7 +92,7 @@ async function remove() {
     busy.value = true;
     try {
         await queries.remove(existing.value);
-        notices.answer(t("savedQuery.removed", { name: existing.value.name }));
+        notices.notify({ kind: "success", title: t("savedQuery.removed", { name: existing.value.name }) });
         open.value = false;
     } catch (cause) {
         error.value = say(errorMessage(cause));
@@ -113,6 +113,10 @@ async function remove() {
                 <DialogTitle class="dialog-title">
                     {{ $t(existing ? "savedQuery.editTitle" : "savedQuery.title") }}
                 </DialogTitle>
+                <SectionMessage
+                    :text="error ?? (nameMissing ? $t('savedQuery.error.name') : undefined)"
+                    data-testid="save-query-error"
+                />
                 <div class="form-grid grid-cols-[6rem_1fr]! text-[13px]">
                     <span>{{ $t("savedQuery.name") }}:</span>
                     <input
@@ -153,10 +157,7 @@ async function remove() {
                     >
                         <ButtonContent>{{ $t("savedQuery.remove") }}</ButtonContent>
                     </ButtonRoot>
-                    <FormError
-                        :text="error ?? (nameMissing ? $t('savedQuery.error.name') : undefined)"
-                        data-testid="save-query-error"
-                    />
+                    <span class="grow" />
                     <DialogClose class="btn-ghost">
                         {{ $t("action.cancel") }}
                     </DialogClose>

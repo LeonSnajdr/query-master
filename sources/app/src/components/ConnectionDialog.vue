@@ -5,7 +5,7 @@ import { useI18n } from "vue-i18n";
 import { backend, errorMessage } from "@/api";
 import { namesAsChoices } from "@/choice";
 import type { Profile, SshMethod, SshSettings } from "@/api";
-import FormError from "@/components/FormError.vue";
+import SectionMessage from "@/components/SectionMessage.vue";
 import ChoiceField from "@/components/ChoiceField.vue";
 import { useActions } from "@/composables/actions";
 import { useDialogs } from "@/composables/dialogs";
@@ -219,6 +219,11 @@ async function save(connect = false) {
                 <DialogTitle class="dialog-title text-[21px]!">
                     {{ $t(profile && !clone ? "connection.edit.title" : "connection.new.title") }}
                 </DialogTitle>
+                <SectionMessage
+                    :kind="notice?.ok ? 'success' : 'error'"
+                    :text="notice?.text"
+                    data-testid="connection-notice"
+                />
 
                 <!-- The label column is as wide as its longest label in either language ("Environment"). -->
                 <div class="grid grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-3 gap-y-4">
@@ -593,11 +598,7 @@ async function save(connect = false) {
                     >
                         <ButtonContent>{{ $t(busy ? "connection.busy" : "connection.test") }}</ButtonContent>
                     </ButtonRoot>
-                    <FormError
-                        :kind="notice?.ok ? 'success' : 'error'"
-                        :text="notice?.text"
-                        data-testid="connection-notice"
-                    />
+                    <span class="grow" />
                     <!-- v0 buttons are never of type "submit": Enter in a field submits the form, the click saves. -->
                     <ButtonRoot
                         @click="save(true)"

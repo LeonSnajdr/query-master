@@ -81,7 +81,17 @@ const updates = useUpdates();
                         class="btn-secondary"
                         data-testid="help-update"
                     >
-                        <ButtonContent>{{ $t("update.check") }}</ButtonContent>
+                        <!-- The spinner lies on the text, in its place: the button keeps its width. -->
+                        <ButtonContent class="inline-grid [&>*]:[grid-area:1/1]">
+                            <span :class="updates.checking.value ? 'invisible' : ''">{{ $t("update.check") }}</span>
+                            <span
+                                :class="updates.checking.value ? '' : 'invisible'"
+                                aria-hidden="true"
+                                class="inline-flex items-center justify-center"
+                            >
+                                <span class="i-lucide-loader-circle size-4 animate-spin" />
+                            </span>
+                        </ButtonContent>
                     </ButtonRoot>
                     <DialogClose class="btn-primary">
                         {{ $t("action.close") }}

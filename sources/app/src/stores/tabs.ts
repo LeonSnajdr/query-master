@@ -3,10 +3,8 @@ import { computed, markRaw, reactive, ref } from "vue";
 import type { Ref } from "vue";
 import { backend, errorMessage } from "@/api";
 import { preferences } from "@/composables/appearance";
-import { useNotices } from "@/composables/notices";
 import { warnOnce } from "@/composables/unseen";
 import { useWriteGuard } from "@/composables/writeGuard";
-import i18n from "@/plugins/i18n";
 import { isDoc, preview, toNumber, toShell } from "@/shell/ejson";
 import type { Doc, Json } from "@/shell/ejson";
 import { ShellError, scriptErrorPosition } from "@/shell/message";
@@ -493,9 +491,8 @@ export const useTabsStore = defineStore("tabs", () => {
             await work();
             return true;
         } catch (error) {
-            // A write the user said no to is no error: a word in the status bar, and the result stays.
-            if (isCancel(error)) useNotices().answer(i18n.global.t("error.write.cancelled"), "info");
-            else {
+            // A write the user said no to is no error: nothing is said (they just answered), and the result stays.
+            if (!isCancel(error)) {
                 tab.error = failure(error);
                 tab.errorPosition = (error as { position?: number } | undefined)?.position;
             }

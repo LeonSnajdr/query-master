@@ -28,7 +28,7 @@ export function useCopy() {
 
     function copy(place: Place) {
         copied.value = [{ ...place }];
-        notices.answer(t("copy.picked", { name: place.collection }));
+        notices.notify({ kind: "info", title: t("copy.picked", { name: place.collection }) });
     }
 
     /** Collections selected together; views last, as with `copyAll`. */
@@ -36,7 +36,7 @@ export function useCopy() {
         if (places.length === 1) return copy(places[0]!);
         const isView = (place: Place) => connections.sessions[place.connectionId]?.databases.find(item => item.name === place.database)?.types[place.collection] === "view";
         copied.value = [...places.filter(place => !isView(place)), ...places.filter(isView)].map(place => ({ ...place }));
-        notices.answer(t("copy.pickedSelected", { count: places.length }, places.length));
+        notices.notify({ kind: "info", title: t("copy.pickedSelected", { count: places.length }, places.length) });
     }
 
     /** Every collection and view of a database; the server's own (`system.*`) can not be created anew. */
@@ -50,12 +50,12 @@ export function useCopy() {
         const types = connections.sessions[connectionId]?.databases.find(item => item.name === database)?.types ?? {};
         const names = connections.collectionsOf(connectionId, database).filter(name => !name.startsWith("system."));
         if (names.length === 0) {
-            notices.answer(t("copy.nothing", { database }), "info");
+            notices.notify({ kind: "info", title: t("copy.nothing", { database }) });
             return;
         }
         const ordered = [...names.filter(name => types[name] !== "view"), ...names.filter(name => types[name] === "view")];
         copied.value = ordered.map(collection => ({ connectionId, database, collection }));
-        notices.answer(t("copy.pickedMany", { count: ordered.length, database }, ordered.length));
+        notices.notify({ kind: "info", title: t("copy.pickedMany", { count: ordered.length, database }, ordered.length) });
     }
 
     /**
