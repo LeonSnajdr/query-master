@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { ButtonContent, ButtonRoot, SwitchRoot, SwitchThumb, SwitchTrack } from "@vuetify/v0";
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, onMounted, ref, shallowRef, useTemplateRef } from "vue";
 import { useI18n } from "vue-i18n";
 import { backend, errorMessage } from "@/api";
 import ErrorState from "@/components/ErrorState.vue";
-import FormError from "@/components/FormError.vue";
+import FieldError from "@/components/FieldError.vue";
 import IconButton from "@/components/IconButton.vue";
+import SectionMessage from "@/components/SectionMessage.vue";
 import { useDialogs } from "@/composables/dialogs";
+import { useFormCheck } from "@/composables/formCheck";
 import { useMessages } from "@/composables/messages";
 import { isDoc } from "@/shell/ejson";
 import type { Doc } from "@/shell/ejson";
@@ -34,11 +36,21 @@ const failure = shallowRef<string>();
 const loaded = shallowRef(false);
 const busy = shallowRef(false);
 const form = ref<MemberForm>({ ...NEW_MEMBER });
-const tried = shallowRef(false);
+const formElement = useTemplateRef("formElement");
+const check = useFormCheck(formElement);
 const error = shallowRef<string>();
 
 const problems = computed(() => memberProblems(form.value, members.value));
 const locked = computed(() => lockedFields(form.value));
+/** The problem of one field, once add was pressed. */
+function problemOf(...keys: string[]): string | undefined {
+    if (!check.tried.value) return undefined;
+    const key = problems.value.find(problem => keys.includes(problem));
+    return key ? t(key) : undefined;
+}
+const hostProblem = computed(() => problemOf("replicaSet.error.host", "replicaSet.error.hostPort", "replicaSet.error.exists"));
+const priorityProblem = computed(() => problemOf("replicaSet.error.priority"));
+const tagsProblem = computed(() => problemOf("replicaSet.error.tags"));
 
 function admin(document: Doc) {
     return backend.runCommand(props.tab.connectionId, "admin", document);
@@ -78,8 +90,7 @@ async function reconfigure(next: Doc, question: { title: string; text: string; a
 }
 
 async function add() {
-    tried.value = true;
-    if (problems.value.length > 0 || !config.value) return;
+    if (!await check.attempt(problems.value.length === 0) || !config.value) return;
     const host = form.value.host.trim();
     const done = await reconfigure(withMember(config.value, form.value), {
         title: t("replicaSet.add.title"),
@@ -88,7 +99,7 @@ async function add() {
     });
     if (done) {
         form.value = { ...NEW_MEMBER };
-        tried.value = false;
+        check.reset();
     }
 }
 
@@ -215,21 +226,31 @@ onMounted(load);
         </table>
 
         <form
+            ref="formElement"
             @submit.prevent="add"
             class="flex flex-col gap-3 max-w-160"
         >
             <h3 class="m-0 text-[15px] font-normal text-on-surface-strong">
                 {{ $t("replicaSet.add") }}
             </h3>
+            <SectionMessage
+                :text="error"
+                data-testid="replica-error"
+            />
             <div class="form-grid grid-cols-[10rem_1fr]!">
                 <span>{{ $t("replicaSet.host") }}:</span>
                 <input
                     v-model="form.host"
-                    :aria-invalid="tried && problems.some(key => key.startsWith('replicaSet.error.host') || key === 'replicaSet.error.exists') || undefined"
+                    :aria-invalid="hostProblem !== undefined || undefined"
+                    :class="hostProblem ? 'field-invalid' : ''"
                     class="field"
                     data-testid="replica-host"
                     placeholder="db3.example.com:27017"
                     spellcheck="false"
+                />
+                <FieldError
+                    :text="hostProblem"
+                    class="col-start-2 -mt-1.5"
                 />
                 <span>{{ $t("replicaSet.arbiter") }}:</span>
                 <SwitchRoot
@@ -255,6 +276,8 @@ onMounted(load);
                 <span>{{ $t("replicaSet.priority") }}:</span>
                 <input
                     v-model.number="form.priority"
+                    :aria-invalid="priorityProblem !== undefined || undefined"
+                    :class="priorityProblem ? 'field-invalid' : ''"
                     :disabled="locked.priority"
                     :title="locked.priority ? $t('replicaSet.priority.fixed') : undefined"
                     class="field w-28 disabled:opacity-50"
@@ -263,6 +286,10 @@ onMounted(load);
                     min="0"
                     step="0.5"
                     type="number"
+                />
+                <FieldError
+                    :text="priorityProblem"
+                    class="col-start-2 -mt-1.5"
                 />
                 <span>{{ $t("replicaSet.votes") }}:</span>
                 <input
@@ -276,10 +303,16 @@ onMounted(load);
                 <span>{{ $t("replicaSet.tags") }}:</span>
                 <input
                     v-model="form.tags"
+                    :aria-invalid="tagsProblem !== undefined || undefined"
+                    :class="tagsProblem ? 'field-invalid' : ''"
                     :disabled="locked.tags"
                     class="field disabled:opacity-50"
                     placeholder="dc: east, rack: 1"
                     spellcheck="false"
+                />
+                <FieldError
+                    :text="tagsProblem"
+                    class="col-start-2 -mt-1.5"
                 />
             </div>
             <div class="flex items-center gap-2">
@@ -292,10 +325,6 @@ onMounted(load);
                     <ButtonContent>{{ $t("replicaSet.add") }}</ButtonContent>
                 </ButtonRoot>
             </div>
-            <FormError
-                :text="error ?? (tried ? problems.map(key => $t(key)).join(' ') || undefined : undefined)"
-                data-testid="replica-error"
-            />
         </form>
     </div>
 </template>

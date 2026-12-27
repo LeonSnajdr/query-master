@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { ButtonContent, ButtonRoot, DialogClose, DialogContent, DialogRoot, DialogTitle } from "@vuetify/v0";
-import { computed, shallowRef, watch } from "vue";
+import { computed, shallowRef, useTemplateRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { errorMessage } from "@/api";
 import type { SavedQuery } from "@/api";
 import { namesAsChoices } from "@/choice";
 import ChoiceField from "@/components/ChoiceField.vue";
+import FieldError from "@/components/FieldError.vue";
 import SectionMessage from "@/components/SectionMessage.vue";
+import { useFormCheck } from "@/composables/formCheck";
 import { useMessages } from "@/composables/messages";
 import { useNotices } from "@/composables/notices";
 import { draftOf, useQueriesStore } from "@/stores/queries";
@@ -34,8 +36,9 @@ const scope = shallowRef<"collection" | "database">("collection");
 const busy = shallowRef(false);
 /** What went wrong saving or removing, beside the buttons; the dialog stays open. */
 const error = shallowRef<string>();
-/** Save was pressed without a name. */
-const nameMissing = shallowRef(false);
+const form = useTemplateRef("form");
+const check = useFormCheck(form);
+const nameMissing = computed(() => check.tried.value && !name.value.trim());
 
 /** Only the document browser and the aggregation have a collection to save for. */
 const hasCollection = computed(() => (tab.value?.kind === "browse" || tab.value?.kind === "aggregate") && tab.value.collection !== undefined);
@@ -59,15 +62,14 @@ watch(open, (isOpen) => {
     name.value = start?.name ?? "";
     folder.value = start?.folder ?? "";
     error.value = undefined;
-    nameMissing.value = false;
+    check.reset();
     scope.value = hasCollection.value && (start?.collection ?? null) !== null ? "collection" : "database";
 });
 
 async function save() {
     const current = tab.value;
     const draft = current ? draftOf(current) : undefined;
-    nameMissing.value = !name.value.trim();
-    if (!current || !draft || nameMissing.value) return;
+    if (!await check.attempt(name.value.trim() !== "") || !current || !draft) return;
     error.value = undefined;
     busy.value = true;
     try {
@@ -106,6 +108,7 @@ async function remove() {
     <DialogRoot v-model="open">
         <DialogContent class="dialog w-[min(94vw,34rem)]!">
             <form
+                ref="form"
                 @submit.prevent="save"
                 class="flex flex-col gap-4"
                 data-testid="save-query"
@@ -114,7 +117,7 @@ async function remove() {
                     {{ $t(existing ? "savedQuery.editTitle" : "savedQuery.title") }}
                 </DialogTitle>
                 <SectionMessage
-                    :text="error ?? (nameMissing ? $t('savedQuery.error.name') : undefined)"
+                    :text="error"
                     data-testid="save-query-error"
                 />
                 <div class="form-grid grid-cols-[6rem_1fr]! text-[13px]">
@@ -126,6 +129,10 @@ async function remove() {
                         class="field"
                         data-testid="save-query-name"
                         type="text"
+                    />
+                    <FieldError
+                        :text="nameMissing ? $t('savedQuery.error.name') : undefined"
+                        class="col-start-2 -mt-1.5"
                     />
                     <span>{{ $t("savedQuery.folder") }}:</span>
                     <ChoiceField

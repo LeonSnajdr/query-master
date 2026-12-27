@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ButtonContent, ButtonRoot, DialogClose, DialogContent, DialogRoot, DialogTitle } from "@vuetify/v0";
-import { computed, shallowRef, watch } from "vue";
+import { computed, shallowRef, useTemplateRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import ChoiceField from "@/components/ChoiceField.vue";
+import FieldError from "@/components/FieldError.vue";
 import SectionMessage from "@/components/SectionMessage.vue";
+import { useFormCheck } from "@/composables/formCheck";
 import { DRAFT_TYPES, EMPTY_TYPES, fromDraft, toDraft } from "@/shell/edit";
 import type { Json, ValueType } from "@/shell/ejson";
 import { FIELD_CONDITIONS, hasCondition, joinPath, nameProblem, scopesFor } from "@/shell/fields";
@@ -54,6 +56,7 @@ watch(open, (isOpen) => {
     scope.value = "single";
     condition.value = "always";
     error.value = undefined;
+    check.reset();
 });
 
 const kind = computed<FieldChange["kind"]>(() => {
@@ -78,13 +81,30 @@ const conditionOptions = computed(() => FIELD_CONDITIONS.map(value => ({ value, 
 const showCondition = computed(() => hasCondition(kind.value, scope.value));
 const noText = computed(() => EMPTY_TYPES.includes(type.value));
 
-/** The change the dialog stands for; throws with a message the dialog shows. */
+const formElement = useTemplateRef("formElement");
+const check = useFormCheck(formElement);
+/** What is wrong with the name, as the user types it (said once save was pressed). */
+const nameWrong = computed(() => {
+    if (!nameEditable.value) return undefined;
+    const problem = nameProblem(name.value);
+    return problem ? t(problem) : undefined;
+});
+/** What is wrong with the value: it does not read as its type. */
+const valueWrong = computed(() => {
+    if (!withValue.value) return undefined;
+    try {
+        parseValue(fromDraft({ type: type.value, text: text.value }));
+        return undefined;
+    } catch (cause) {
+        return cause instanceof Error ? cause.message : String(cause);
+    }
+});
+const nameShown = computed(() => (check.tried.value ? nameWrong.value : undefined));
+const valueShown = computed(() => (check.tried.value ? valueWrong.value : undefined));
+
+/** The change the dialog stands for; the form has no problems (see `nameWrong`, `valueWrong`). */
 function change(): FieldChange {
     const request = props.request!;
-    if (nameEditable.value) {
-        const problem = nameProblem(name.value);
-        if (problem) throw new Error(t(problem));
-    }
     const value = withValue.value ? parseValue(fromDraft({ type: type.value, text: text.value })) : undefined;
     switch (kind.value) {
         case "rename": return { kind: "rename", path: path.value, to: joinPath(request.parent, name.value.trim()) };
@@ -95,6 +115,8 @@ function change(): FieldChange {
 }
 
 async function save() {
+    if (!await check.attempt(nameWrong.value === undefined && valueWrong.value === undefined)) return;
+    error.value = undefined;
     let made: FieldChange;
     try {
         made = change();
@@ -117,6 +139,7 @@ async function save() {
         <DialogContent class="dialog w-[min(94vw,42rem)]!">
             <form
                 v-if="request"
+                ref="formElement"
                 @submit.prevent="save"
                 class="flex flex-col gap-4"
                 data-testid="field-dialog"
@@ -145,11 +168,17 @@ async function save() {
                         <span>{{ $t(request.mode === "push" ? "field.array" : "field.name") }}:</span>
                         <input
                             v-model="name"
-                            :class="nameEditable ? '' : 'opacity-60'"
+                            :aria-invalid="nameShown !== undefined || undefined"
+                            :class="[nameEditable ? '' : 'opacity-60', nameShown ? 'field-invalid' : '']"
                             :disabled="!nameEditable"
                             class="field font-mono"
                             data-testid="field-name"
                             spellcheck="false"
+                        />
+                        <FieldError
+                            v-if="nameEditable"
+                            :text="nameShown"
+                            class="col-start-2 -mt-1.5"
                         />
                     </template>
                     <template v-if="withValue">
@@ -163,11 +192,16 @@ async function save() {
                         <span class="self-start pt-1.5">{{ $t("field.value") }}:</span>
                         <textarea
                             v-model="text"
-                            :class="noText ? 'opacity-60' : ''"
+                            :aria-invalid="valueShown !== undefined || undefined"
+                            :class="[noText ? 'opacity-60' : '', valueShown ? 'field-invalid' : '']"
                             :disabled="noText"
                             class="field h-24! py-1.5 font-mono resize-none"
                             data-testid="field-value"
                             spellcheck="false"
+                        />
+                        <FieldError
+                            :text="valueShown"
+                            class="col-start-2 -mt-1.5"
                         />
                     </template>
                     <span>{{ $t("field.where") }}:</span>

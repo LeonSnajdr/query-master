@@ -23,7 +23,21 @@ const props = defineProps<{
     state: ImportState;
     /** Files are being dragged over the window. */
     dragging: boolean;
+    /** The problems to show (once Next was pressed): a row's at its cell, framed, the text its tooltip. */
+    problems?: { key: string; row?: number }[];
 }>();
+
+const CELL_OF: Record<string, "database" | "collection" | "file"> = {
+    "import.problem.noDatabase": "database",
+    "import.problem.noCollection": "collection",
+    "import.problem.badCollection": "collection",
+    "import.problem.otherFormat": "file"
+};
+/** The problem of one cell of a row, in words; `undefined` when it is right. */
+function cellProblem(row: number, cell: "database" | "collection" | "file"): string | undefined {
+    const found = props.problems?.find(problem => problem.row === row && CELL_OF[problem.key] === cell);
+    return found ? t(found.key) : undefined;
+}
 const { t } = useI18n();
 const connections = useConnectionsStore();
 
@@ -388,7 +402,8 @@ defineExpose({ editSelected, remove });
                         </template>
                         <template v-else>
                             <td
-                                :title="row.database"
+                                :class="cellProblem(index, 'database') ? 'outline outline-1 -outline-offset-1 outline-error' : ''"
+                                :title="cellProblem(index, 'database') ?? row.database"
                                 class="px-2.5 py-1 border-t border-divider"
                             >
                                 <span class="flex items-center gap-1.5">
@@ -403,7 +418,8 @@ defineExpose({ editSelected, remove });
                                 </span>
                             </td>
                             <td
-                                :title="row.collection"
+                                :class="cellProblem(index, 'collection') ? 'outline outline-1 -outline-offset-1 outline-error' : ''"
+                                :title="cellProblem(index, 'collection') ?? row.collection"
                                 class="px-2.5 py-1 border-t border-divider"
                             >
                                 <span class="flex items-center gap-1.5">
@@ -433,7 +449,8 @@ defineExpose({ editSelected, remove });
                             />
                         </td>
                         <td
-                            :title="row.path"
+                            :class="cellProblem(index, 'file') ? 'outline outline-1 -outline-offset-1 outline-error' : ''"
+                            :title="cellProblem(index, 'file') ?? row.path"
                             class="px-2.5 py-1 border-t border-divider truncate text-on-surface-variant"
                         >
                             {{ splitPath(row.path).name }}

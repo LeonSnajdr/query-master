@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { ButtonContent, ButtonRoot, DialogClose, DialogContent, DialogRoot, DialogTitle, SwitchRoot, SwitchThumb, SwitchTrack, TabsItem, TabsList, TabsPanel, TabsRoot } from "@vuetify/v0";
-import { computed, nextTick, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { backend, errorMessage } from "@/api";
-import SectionMessage from "@/components/SectionMessage.vue";
-import CodeEditor from "@/components/CodeEditor.vue";
 import ChoiceField from "@/components/ChoiceField.vue";
+import CodeEditor from "@/components/CodeEditor.vue";
 import CollationFields from "@/components/CollationFields.vue";
+import FieldError from "@/components/FieldError.vue";
+import SectionMessage from "@/components/SectionMessage.vue";
+import { useFormCheck } from "@/composables/formCheck";
 import { useMessages } from "@/composables/messages";
 import type { CollectionRequest } from "@/composables/dialogs";
 import { isDoc, toShell } from "@/shell/ejson";
@@ -61,6 +63,40 @@ const option = <T extends string>(values: readonly T[], prefix: string) => value
 const sourceOptions = computed(() => collections.value.map(value => ({ value, label: value })));
 const title = computed(() => t(`collectionDialog.title.${mode.value}`));
 
+/** What is wrong with a text that should be a document (or an array); `undefined` when it is one. */
+function shapeProblem(text: string, wanted: "document" | "array"): string | undefined {
+    let value: Json;
+    try {
+        value = parseValue(text);
+    } catch (cause) {
+        return say(errorMessage(cause));
+    }
+    if (wanted === "array") return Array.isArray(value) ? undefined : t("collectionDialog.error.pipeline");
+    return isDoc(value) ? undefined : t("document.error.notDocument");
+}
+
+const formElement = useTemplateRef("formElement");
+const check = useFormCheck(formElement);
+/** The problems of the fields, each said under its field once save was pressed; in the order of the tabs. */
+const problems = computed(() => {
+    const found: { field: "name" | "size" | "timeField" | "validator" | "pipeline"; tab: string; text: string }[] = [];
+    if (mode.value !== "validator" && !name.value.trim()) found.push({ field: "name", tab: tabs.value[0]!, text: t("collectionDialog.error.name") });
+    if (mode.value === "collection" && capped.value && number(size.value) === undefined) found.push({ field: "size", tab: "options", text: t("collectionDialog.error.size") });
+    if (mode.value === "collection" && timeSeries.value && !timeField.value.trim()) found.push({ field: "timeField", tab: "options", text: t("collectionDialog.error.timeField") });
+    if (mode.value !== "view") {
+        const text = shapeProblem(validator.value, "document");
+        if (text) found.push({ field: "validator", tab: "validator", text });
+    }
+    if (mode.value === "view") {
+        const text = shapeProblem(pipeline.value, "array");
+        if (text) found.push({ field: "pipeline", tab: "view", text });
+    }
+    return found;
+});
+function problemOf(field: string): string | undefined {
+    return check.tried.value ? problems.value.find(problem => problem.field === field)?.text : undefined;
+}
+
 /** The current validator of the collection, to edit it. */
 async function loadValidator(request: CollectionRequest) {
     const page = await backend.runCursorCommand(request.connectionId, request.database, { listCollections: 1, filter: { name: request.collection ?? "" } }, 1);
@@ -75,6 +111,7 @@ async function loadValidator(request: CollectionRequest) {
 watch([open, () => props.request], async ([isOpen]) => {
     if (!isOpen || !props.request) return;
     error.value = undefined;
+    check.reset();
     await nextTick();
     tab.value = tabs.value[0]!;
     name.value = props.request.collection ?? "";
@@ -95,22 +132,14 @@ watch([open, () => props.request], async ([isOpen]) => {
     if (props.request?.validator) validator.value = props.request.validator;
 });
 
-function parse(text: string, what: string): Json {
-    try {
-        return parseValue(text);
-    } catch (cause) {
-        throw new Error(`${what}: ${say(errorMessage(cause))}`);
-    }
-}
-
 function number(text: string): number | undefined {
     const value = Number(text);
     return text.trim() !== "" && Number.isInteger(value) && value > 0 ? value : undefined;
 }
 
-/** The command the dialog stands for. */
+/** The command the dialog stands for; the form has no problems (see `problems`). */
 function command(): Doc {
-    const validatorValue = parse(validator.value, t("collectionDialog.tab.validator"));
+    const validatorValue = parseValue(validator.value);
     if (!isDoc(validatorValue)) throw new Error(t("document.error.notDocument"));
     const validation: Doc = Object.keys(validatorValue).length > 0 || mode.value === "validator"
         ? { validator: validatorValue, validationLevel: level.value, validationAction: action.value }
@@ -119,7 +148,7 @@ function command(): Doc {
     const collationPart: Doc = chosen ? { collation: chosen } : {};
     if (mode.value === "validator") return { collMod: name.value, ...validation };
     if (mode.value === "view") {
-        const stages = parse(pipeline.value, t("collectionDialog.pipeline"));
+        const stages = parseValue(pipeline.value);
         if (!Array.isArray(stages)) throw new Error(t("collectionDialog.error.pipeline"));
         return { create: name.value.trim(), viewOn: viewOn.value, pipeline: stages, ...collationPart };
     }
@@ -139,6 +168,9 @@ function command(): Doc {
 async function save() {
     const request = props.request;
     if (!request) return;
+    const first = problems.value[0];
+    if (first) tab.value = first.tab as typeof tab.value;
+    if (!await check.attempt(first === undefined)) return;
     error.value = undefined;
     busy.value = true;
     try {
@@ -159,6 +191,7 @@ async function save() {
     <DialogRoot v-model="open">
         <DialogContent class="dialog w-[min(94vw,32rem)]!">
             <form
+                ref="formElement"
                 @submit.prevent="save"
                 class="flex flex-col gap-4"
             >
@@ -170,16 +203,26 @@ async function save() {
                     data-testid="collection-error"
                 />
 
-                <label class="flex items-center gap-3">
-                    <span class="w-14 text-[13px]">{{ $t("connection.field.name") }}:</span>
+                <div class="grid grid-cols-[3.5rem_1fr] items-center gap-x-3 gap-y-1">
+                    <label
+                        class="text-[13px]"
+                        for="collection-name"
+                    >{{ $t("connection.field.name") }}:</label>
                     <input
+                        id="collection-name"
                         v-model="name"
+                        :aria-invalid="problemOf('name') !== undefined || undefined"
+                        :class="problemOf('name') ? 'field-invalid' : ''"
                         :disabled="mode === 'validator'"
                         class="field grow disabled:opacity-60"
                         data-testid="collection-name"
                         spellcheck="false"
                     />
-                </label>
+                    <FieldError
+                        :text="problemOf('name')"
+                        class="col-start-2"
+                    />
+                </div>
 
                 <!-- Built anew per kind of dialog: the tabs differ, and a tab only selects once it is there. -->
                 <TabsRoot
@@ -222,10 +265,16 @@ async function save() {
                             <span>{{ $t("collectionDialog.size") }}:</span>
                             <input
                                 v-model="size"
+                                :aria-invalid="problemOf('size') !== undefined || undefined"
+                                :class="problemOf('size') ? 'field-invalid' : ''"
                                 :disabled="!capped"
                                 :placeholder="$t('collectionDialog.size.placeholder')"
                                 class="field w-36 disabled:opacity-50"
                                 inputmode="numeric"
+                            />
+                            <FieldError
+                                :text="problemOf('size')"
+                                class="col-start-2 -mt-1.5"
                             />
                             <span>{{ $t("collectionDialog.max") }}:</span>
                             <input
@@ -252,8 +301,14 @@ async function save() {
                                 <span>{{ $t("collectionDialog.timeField") }}:</span>
                                 <input
                                     v-model="timeField"
+                                    :aria-invalid="problemOf('timeField') !== undefined || undefined"
+                                    :class="problemOf('timeField') ? 'field-invalid' : ''"
                                     class="field"
                                     spellcheck="false"
+                                />
+                                <FieldError
+                                    :text="problemOf('timeField')"
+                                    class="col-start-2 -mt-1.5"
                                 />
                                 <span>{{ $t("collectionDialog.metaField") }}:</span>
                                 <input
@@ -291,12 +346,17 @@ async function save() {
                                 />
                             </div>
                             <span class="mt-2 pt-3 border-t border-divider">{{ $t("collectionDialog.validator") }}</span>
-                            <div class="h-44 rounded-sm bg-background border border-divider">
+                            <div
+                                :aria-invalid="problemOf('validator') ? true : undefined"
+                                :class="problemOf('validator') ? 'border-error' : 'border-divider'"
+                                class="h-44 rounded-sm bg-background border"
+                            >
                                 <CodeEditor
                                     v-model="validator"
                                     :label="$t('collectionDialog.validator')"
                                 />
                             </div>
+                            <FieldError :text="problemOf('validator')" />
                         </TabsPanel>
 
                         <TabsPanel
@@ -312,12 +372,17 @@ async function save() {
                                 />
                             </div>
                             <span class="mt-2">{{ $t("collectionDialog.pipeline") }}</span>
-                            <div class="h-52 rounded-sm bg-background border border-divider">
+                            <div
+                                :aria-invalid="problemOf('pipeline') ? true : undefined"
+                                :class="problemOf('pipeline') ? 'border-error' : 'border-divider'"
+                                class="h-52 rounded-sm bg-background border"
+                            >
                                 <CodeEditor
                                     v-model="pipeline"
                                     :label="$t('collectionDialog.pipeline')"
                                 />
                             </div>
+                            <FieldError :text="problemOf('pipeline')" />
                         </TabsPanel>
 
                         <TabsPanel value="collation">
@@ -330,7 +395,7 @@ async function save() {
                     <span class="grow" />
                     <ButtonRoot
                         @click="save"
-                        :disabled="busy || !name.trim()"
+                        :disabled="busy"
                         class="btn-primary"
                         data-testid="collection-save"
                     >

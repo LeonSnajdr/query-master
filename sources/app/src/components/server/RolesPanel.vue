@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { ButtonContent, ButtonRoot } from "@vuetify/v0";
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, onMounted, ref, shallowRef, useTemplateRef } from "vue";
 import { useI18n } from "vue-i18n";
 import { backend, errorMessage } from "@/api";
 import ErrorState from "@/components/ErrorState.vue";
-import FormError from "@/components/FormError.vue";
+import FieldError from "@/components/FieldError.vue";
+import SectionMessage from "@/components/SectionMessage.vue";
 import IconButton from "@/components/IconButton.vue";
 import RoleRows from "@/components/server/RoleRows.vue";
 import ChoiceField from "@/components/ChoiceField.vue";
 import { useDialogs } from "@/composables/dialogs";
+import { useFormCheck } from "@/composables/formCheck";
 import { useMessages } from "@/composables/messages";
 import { isDoc } from "@/shell/ejson";
 import type { Doc } from "@/shell/ejson";
@@ -37,8 +39,9 @@ const actionTexts = ref<string[]>([]);
 const loadError = shallowRef<string>();
 /** What the server said to the last save or drop, beside the buttons. */
 const error = shallowRef<string>();
-/** Save was pressed without a name: the field is framed, the footer says why. */
-const nameMissing = shallowRef(false);
+const formElement = useTemplateRef("formElement");
+const check = useFormCheck(formElement);
+const nameMissing = computed(() => check.tried.value && !form.value.role.trim());
 const busy = shallowRef(false);
 
 const existing = computed(() => selected.value !== undefined);
@@ -87,7 +90,7 @@ function choose(role?: Doc) {
     form.value = role ? roleFormOf(role) : { role: "", privileges: [newPrivilege()], roles: [] };
     actionTexts.value = form.value.privileges.map(privilege => privilege.actions.join(", "));
     error.value = undefined;
-    nameMissing.value = false;
+    check.reset();
 }
 
 function newPrivilege(): PrivilegeForm {
@@ -105,8 +108,7 @@ function removePrivilege(position: number) {
 }
 
 async function save() {
-    nameMissing.value = !form.value.role.trim();
-    if (nameMissing.value) return;
+    if (!await check.attempt(form.value.role.trim() !== "")) return;
     error.value = undefined;
     busy.value = true;
     try {
@@ -207,12 +209,17 @@ onMounted(async () => {
         </aside>
 
         <form
+            ref="formElement"
             @submit.prevent="save"
             class="grow min-w-0 overflow-y-auto px-6 py-4 flex flex-col gap-4 max-w-220"
         >
             <h2 class="m-0 text-[17px] font-normal text-on-surface-strong">
                 {{ existing ? $t("roles.edit", { name: selected }) : $t("roles.create", { database: tab.database }) }}
             </h2>
+            <SectionMessage
+                :text="error"
+                data-testid="role-error"
+            />
             <div class="form-grid">
                 <span>{{ $t("roles.name") }}:</span>
                 <input
@@ -223,6 +230,10 @@ onMounted(async () => {
                     class="field disabled:opacity-60"
                     data-testid="role-name-field"
                     spellcheck="false"
+                />
+                <FieldError
+                    :text="nameMissing ? $t('roles.error.name') : undefined"
+                    class="col-start-2 -mt-1.5"
                 />
             </div>
 
@@ -338,10 +349,6 @@ onMounted(async () => {
                 >
                     <ButtonContent>{{ $t("roles.drop") }}</ButtonContent>
                 </ButtonRoot>
-                <FormError
-                    :text="error ?? (nameMissing ? $t('roles.error.name') : undefined)"
-                    data-testid="role-error"
-                />
             </div>
         </form>
     </div>

@@ -5,7 +5,7 @@ import { useI18n } from "vue-i18n";
 import { backend, errorMessage } from "@/api";
 import IconButton from "@/components/IconButton.vue";
 import ChoiceField from "@/components/ChoiceField.vue";
-import FormError from "@/components/FormError.vue";
+import SectionMessage from "@/components/SectionMessage.vue";
 import { useMessages } from "@/composables/messages";
 import type { Json } from "@/shell/ejson";
 import { analyze, mainType, mixedTypes, SCHEMA_TIME } from "@/shell/schema";
@@ -260,7 +260,7 @@ function refresh() {
                         </li>
                     </ul>
                 </div>
-                <FormError
+                <SectionMessage
                     v-if="sample?.error"
                     :text="$t('export.schema.failed', { detail: sample.error })"
                     data-testid="schema-error"

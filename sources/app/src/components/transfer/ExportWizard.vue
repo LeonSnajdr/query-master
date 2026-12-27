@@ -3,12 +3,14 @@ import { ButtonContent, ButtonRoot, DialogClose, DialogContent, DialogRoot, Dial
 import { computed, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { namesAsChoices } from "@/choice";
-import FormError from "@/components/FormError.vue";
-import IconButton from "@/components/IconButton.vue";
 import ChoiceField from "@/components/ChoiceField.vue";
 import CodeEditor from "@/components/CodeEditor.vue";
 import ContextMenu from "@/components/ContextMenu.vue";
+import FieldError from "@/components/FieldError.vue";
+import IconButton from "@/components/IconButton.vue";
+import SectionMessage from "@/components/SectionMessage.vue";
 import { useExportWizard } from "@/composables/exportWizard";
+import { useFormCheck } from "@/composables/formCheck";
 import { useFreeSpace } from "@/composables/freeSpace";
 import { CSV_FILES, JSON_FILES, pickFolder, pickSavePath, SQL_FILES } from "@/files";
 import type { FileKind } from "@/files";
@@ -68,10 +70,30 @@ const sourceDatabases = computed(() => connections.sessions[state.value.connecti
 const sourceChoices = computed(() => namesAsChoices(sourceDatabases.value));
 const targetChoices = computed(() => namesAsChoices(connections.sessions[state.value.database.connectionId]?.databases.map(database => database.name) ?? []));
 const problems = computed(() => exportProblems(state.value));
-const problemText = computed(() => {
-    const first = problems.value[0];
-    if (!first) return "";
-    return first.row === undefined ? t(first.key) : t("export.problem.inRow", { row: first.row + 1, text: t(first.key) });
+const rowsPage = useTemplateRef("rowsPage");
+const check = useFormCheck(rowsPage);
+// A wizard opened anew starts without problems shown.
+watch(() => wizard.open, open => open && check.reset());
+/** The problem of a field above the rows, once Next was pressed. */
+function problemOf(...keys: string[]): string | undefined {
+    if (!check.tried.value) return undefined;
+    const found = problems.value.find(problem => problem.row === undefined && keys.includes(problem.key));
+    return found ? t(found.key) : undefined;
+}
+/** The problems of one cell of the rows (`output` or `filter`), once Next was pressed: it is framed, the text its tooltip. */
+function cellProblem(row: number, column: "output" | "filter"): string | undefined {
+    if (!check.tried.value) return undefined;
+    const keys = column === "output" ? ["export.problem.noOutput", "export.problem.badOutput", "export.problem.sameOutput"] : ["export.problem.filter"];
+    const found = problems.value.find(problem => problem.row === row && keys.includes(problem.key));
+    return found ? t(found.key) : undefined;
+}
+/** At the top of the page: what keeps the export from starting that is no field's, and the rows that are not right. */
+const problemSummary = computed(() => {
+    if (!check.tried.value) return undefined;
+    const lines = problems.value
+        .filter(problem => problem.row !== undefined || problem.key === "export.problem.noRows")
+        .map(problem => (problem.row === undefined ? t(problem.key) : t("export.problem.inRow", { row: problem.row + 1, text: t(problem.key) })));
+    return lines.length > 0 ? lines.join("\n") : undefined;
 });
 
 const target = computed({ get: () => state.value.target, set: (value: FileTarget) => (state.value.target = value) });
@@ -171,8 +193,8 @@ async function choosePath() {
 }
 
 /** Next from the rows: the settings of a file format; a database starts at once. */
-function next() {
-    if (problems.value.length > 0) return;
+async function next() {
+    if (!await check.attempt(problems.value.length === 0)) return;
     if (state.value.format === "database") void start();
     else wizard.step = "settings";
 }
@@ -249,8 +271,13 @@ watch(() => wizard.runId, () => (failure.value = undefined));
                 <!-- Page 1: where to, and the rows of collections. -->
                 <div
                     v-if="wizard.step === 'rows'"
+                    ref="rowsPage"
                     class="grow min-h-0 flex flex-col px-6 pt-5 gap-3"
                 >
+                    <SectionMessage
+                        :text="problemSummary"
+                        data-testid="export-problem"
+                    />
                     <div class="form-grid grid-cols-[10rem_1fr]!">
                         <template v-if="state.format !== 'database'">
                             <span>{{ $t("export.to") }}:</span>
@@ -264,10 +291,12 @@ watch(() => wizard.runId, () => (failure.value = undefined));
                                 </div>
                                 <div
                                     v-if="state.target !== 'clipboard'"
+                                    :class="problemOf('export.problem.noPath') ? 'field-invalid' : ''"
                                     class="grow flex items-center field p-0! pr-1!"
                                 >
                                     <input
                                         v-model="state.path"
+                                        :aria-invalid="problemOf('export.problem.noPath') !== undefined || undefined"
                                         :aria-label="$t('export.path')"
                                         :placeholder="$t(state.target === 'directory' ? 'export.path.folder' : 'export.path.file')"
                                         class="grow h-full px-2.5 bg-transparent outline-none"
@@ -281,11 +310,19 @@ watch(() => wizard.runId, () => (failure.value = undefined));
                                     />
                                 </div>
                             </div>
+                            <FieldError
+                                :text="problemOf('export.problem.noPath')"
+                                class="col-start-2 -mt-1.5"
+                            />
                         </template>
                         <template v-else>
                             <span>{{ $t("export.to") }}:</span>
                             <div class="flex items-center gap-2">
-                                <div class="w-56 shrink-0">
+                                <div
+                                    :aria-invalid="problemOf('export.problem.noServer') !== undefined || undefined"
+                                    :class="problemOf('export.problem.noServer') ? 'within-invalid' : ''"
+                                    class="w-56 shrink-0"
+                                >
                                     <ChoiceField
                                         v-model="server"
                                         :label="$t('export.server')"
@@ -293,7 +330,11 @@ watch(() => wizard.runId, () => (failure.value = undefined));
                                         data-testid="export-server"
                                     />
                                 </div>
-                                <div class="grow min-w-0">
+                                <div
+                                    :aria-invalid="problemOf('export.problem.noDatabase') !== undefined || undefined"
+                                    :class="problemOf('export.problem.noDatabase') ? 'within-invalid' : ''"
+                                    class="grow min-w-0"
+                                >
                                     <ChoiceField
                                         v-model="state.database.database"
                                         :label="$t('export.targetDatabase')"
@@ -305,6 +346,10 @@ watch(() => wizard.runId, () => (failure.value = undefined));
                                     />
                                 </div>
                             </div>
+                            <FieldError
+                                :text="problemOf('export.problem.noServer', 'export.problem.noDatabase')"
+                                class="col-start-2 -mt-1.5"
+                            />
                             <span>{{ $t("export.insertMode") }}:</span>
                             <ChoiceField
                                 v-model="insertMode"
@@ -452,15 +497,22 @@ watch(() => wizard.runId, () => (failure.value = undefined));
                                     <td class="px-1 py-0.5 border-t border-divider">
                                         <input
                                             v-model="row.output"
+                                            :aria-invalid="cellProblem(index, 'output') !== undefined || undefined"
                                             :aria-label="$t('export.column.output')"
-                                            class="w-full h-7 px-1.5 bg-transparent border border-transparent rounded-sm focus:border-primary outline-none"
+                                            :class="cellProblem(index, 'output') ? 'border-error! focus:border-error!' : 'border-transparent'"
+                                            :title="cellProblem(index, 'output')"
+                                            class="w-full h-7 px-1.5 bg-transparent border rounded-sm focus:border-primary outline-none"
                                             data-testid="export-output"
                                             spellcheck="false"
                                         />
                                     </td>
                                     <!-- A one-line editor with completion, as the filter of the document browser. -->
                                     <td class="px-1 py-0.5 border-t border-divider max-w-0 w-[34%]">
-                                        <div class="h-7 px-1 flex items-center overflow-hidden rounded-sm border border-transparent focus-within:border-primary">
+                                        <div
+                                            :class="cellProblem(index, 'filter') ? 'border-error! focus-within:border-error!' : 'border-transparent'"
+                                            :title="cellProblem(index, 'filter')"
+                                            class="h-7 px-1 flex items-center overflow-hidden rounded-sm border focus-within:border-primary"
+                                        >
                                             <CodeEditor
                                                 v-model="row.filter"
                                                 :environment="environmentFor(row.database)"
@@ -622,13 +674,8 @@ watch(() => wizard.runId, () => (failure.value = undefined));
                 />
 
                 <footer class="shrink-0 flex items-center gap-2 px-6 py-5">
-                    <FormError
-                        v-if="wizard.step === 'rows' && problemText && !wizard.loading"
-                        :text="problemText"
-                        data-testid="export-problem"
-                    />
                     <TransferFailure
-                        v-else-if="wizard.step === 'progress'"
+                        v-if="wizard.step === 'progress'"
                         :progress="wizard.progress"
                         :rows="progressRows"
                         :selected="failure"
@@ -641,7 +688,7 @@ watch(() => wizard.runId, () => (failure.value = undefined));
                     <template v-if="wizard.step === 'rows'">
                         <ButtonRoot
                             @click="next"
-                            :disabled="problems.length > 0"
+                            :disabled="wizard.loading"
                             class="btn-primary"
                             data-testid="export-next"
                         >

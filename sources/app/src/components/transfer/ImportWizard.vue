@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { ButtonContent, ButtonRoot, DialogClose, DialogContent, DialogRoot, DialogTitle, SwitchRoot, SwitchThumb, SwitchTrack } from "@vuetify/v0";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { inApp } from "@/api";
 
-import FormError from "@/components/FormError.vue";
 import ChoiceField from "@/components/ChoiceField.vue";
+import FieldError from "@/components/FieldError.vue";
+import SectionMessage from "@/components/SectionMessage.vue";
+import { useFormCheck } from "@/composables/formCheck";
 import { useImportWizard } from "@/composables/importWizard";
 import { CSV_FILES, JSON_FILES, JSON_LINES_FILES, pickOpenPaths } from "@/files";
 import { useConnectionsStore } from "@/stores/connections";
@@ -49,10 +51,22 @@ const CSV_FLAGS = ["header", "unescape"] as const;
 watch(() => ({ ...wizard.state.csv }), () => (wizard.state.columns = {}), { deep: true });
 
 const problems = computed(() => importProblems(state.value));
-const problemText = computed(() => {
-    const first = problems.value[0];
-    if (!first) return "";
-    return first.row === undefined ? t(first.key) : t("export.problem.inRow", { row: first.row + 1, text: t(first.key) });
+const rowsPage = useTemplateRef("rowsPage");
+const check = useFormCheck(rowsPage);
+// A wizard opened anew starts without problems shown.
+watch(() => wizard.open, open => open && check.reset());
+/** The problems shown, once Next was pressed: the rows' at their cells, the server's under it. */
+const shownProblems = computed(() => (check.tried.value ? problems.value : []));
+const serverProblem = computed(() => {
+    const found = shownProblems.value.find(problem => problem.key === "import.problem.noServer");
+    return found ? t(found.key) : undefined;
+});
+/** At the top of the page: no files yet, and the rows that are not right. */
+const problemSummary = computed(() => {
+    const lines = shownProblems.value
+        .filter(problem => problem.key !== "import.problem.noServer")
+        .map(problem => (problem.row === undefined ? t(problem.key) : t("export.problem.inRow", { row: problem.row + 1, text: t(problem.key) })));
+    return lines.length > 0 ? lines.join("\n") : undefined;
 });
 
 async function chooseFiles() {
@@ -78,8 +92,8 @@ onMounted(async () => {
 onBeforeUnmount(() => unlisten?.());
 
 /** Next from the files: JSON starts, CSV goes on to its settings. */
-function next() {
-    if (problems.value.length > 0) return;
+async function next() {
+    if (!await check.attempt(problems.value.length === 0)) return;
     if (state.value.format === "json") void start();
     else wizard.step = "settings";
 }
@@ -146,11 +160,20 @@ watch(() => wizard.runId, () => (failure.value = undefined));
                 <!-- Page 1: the server, and the files with where each goes. -->
                 <div
                     v-if="wizard.step === 'rows'"
+                    ref="rowsPage"
                     class="grow min-h-0 flex flex-col px-6 pt-5 gap-3"
                 >
+                    <SectionMessage
+                        :text="problemSummary"
+                        data-testid="import-problem"
+                    />
                     <div class="form-grid grid-cols-[10rem_1fr]!">
                         <span>{{ $t("import.to") }}:</span>
-                        <div class="w-72">
+                        <div
+                            :aria-invalid="serverProblem !== undefined || undefined"
+                            :class="serverProblem ? 'within-invalid' : ''"
+                            class="w-72"
+                        >
                             <ChoiceField
                                 v-model="server"
                                 :label="$t('import.to')"
@@ -158,6 +181,10 @@ watch(() => wizard.runId, () => (failure.value = undefined));
                                 data-testid="import-server"
                             />
                         </div>
+                        <FieldError
+                            :text="serverProblem"
+                            class="col-start-2 -mt-1.5"
+                        />
                     </div>
 
                     <div class="border-t border-divider" />
@@ -165,6 +192,7 @@ watch(() => wizard.runId, () => (failure.value = undefined));
                     <ImportFiles
                         @addFiles="chooseFiles"
                         :dragging
+                        :problems="shownProblems"
                         :state
                     />
                 </div>
@@ -243,13 +271,8 @@ watch(() => wizard.runId, () => (failure.value = undefined));
                 />
 
                 <footer class="shrink-0 flex items-center gap-2 px-6 py-5">
-                    <FormError
-                        v-if="wizard.step === 'rows' && problemText && state.rows.length > 0"
-                        :text="problemText"
-                        data-testid="import-problem"
-                    />
                     <TransferFailure
-                        v-else-if="wizard.step === 'progress'"
+                        v-if="wizard.step === 'progress'"
                         :progress="wizard.progress"
                         :rows="progressRows"
                         :selected="failure"
@@ -270,7 +293,6 @@ watch(() => wizard.runId, () => (failure.value = undefined));
                     <ButtonRoot
                         v-if="wizard.step === 'rows'"
                         @click="next"
-                        :disabled="problems.length > 0"
                         class="btn-primary"
                         data-testid="import-next"
                     >

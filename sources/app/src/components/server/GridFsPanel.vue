@@ -7,9 +7,11 @@ import ChoiceField from "@/components/ChoiceField.vue";
 import CodeEditor from "@/components/CodeEditor.vue";
 import ContextMenu from "@/components/ContextMenu.vue";
 import ErrorState from "@/components/ErrorState.vue";
-import FormError from "@/components/FormError.vue";
+import FieldError from "@/components/FieldError.vue";
 import IconButton from "@/components/IconButton.vue";
+import SectionMessage from "@/components/SectionMessage.vue";
 import { useDialogs } from "@/composables/dialogs";
+import { useFormCheck } from "@/composables/formCheck";
 import { useFreeSpace } from "@/composables/freeSpace";
 import { useMessages } from "@/composables/messages";
 import { useNotices } from "@/composables/notices";
@@ -65,10 +67,25 @@ const tabs = useTabsStore();
 const files = shallowRef<Doc[]>([]);
 /** The query of the list: filter, sort, skip and limit above it. */
 const query = ref({ filter: "{}", sort: "{ uploadDate: -1 }", skip: 0, limit: LISTED });
-/** A filter or sort that does not read: said beside the fields, the list stays. */
-const queryError = shallowRef<string>();
+/** A filter or sort that does not read: the field is framed, the text under the fields; the list stays. */
+const queryError = shallowRef<{ field: "filter" | "sort"; text: string }>();
 const draft = ref<UploadDraft>();
+/** What refused the upload (e.g. a lock): at the top of its form. */
 const draftError = shallowRef<string>();
+const draftForm = useTemplateRef("draftForm");
+const draftCheck = useFormCheck(draftForm);
+/** The metadata of the upload, read as a document; a problem when it is none. */
+const metadataWrong = computed(() => {
+    const text = draft.value?.metadata.trim();
+    if (!text) return undefined;
+    try {
+        return isDoc(parseValue(text)) ? undefined : t("document.error.notDocument");
+    } catch (cause) {
+        return say(errorMessage(cause));
+    }
+});
+const draftNameShown = computed(() => (draftCheck.tried.value && !draft.value?.name.trim() ? t("gridfs.error.name") : undefined));
+const metadataShown = computed(() => (draftCheck.tried.value ? metadataWrong.value : undefined));
 const duplicateOptions = computed(() => (["keep", "replace", "skip"] as const).map(value => ({ value, label: t(`gridfs.duplicates.${value}`) })));
 const selected = shallowRef<number>();
 const error = shallowRef<string>();
@@ -90,16 +107,19 @@ function documentOf(text: string, field: string): Doc {
 }
 
 async function load() {
-    let filter: Doc;
-    let sort: Doc;
-    try {
-        filter = documentOf(query.value.filter, t("gridfs.filter"));
-        sort = documentOf(query.value.sort, t("gridfs.sort"));
-        queryError.value = undefined;
-    } catch (cause) {
-        queryError.value = say(errorMessage(cause));
-        return;
-    }
+    const read = (field: "filter" | "sort"): Doc | undefined => {
+        try {
+            return documentOf(query.value[field], t(`gridfs.${field}`));
+        } catch (cause) {
+            queryError.value = { field, text: say(errorMessage(cause)) };
+            return undefined;
+        }
+    };
+    const filter = read("filter");
+    if (!filter) return;
+    const sort = read("sort");
+    if (!sort) return;
+    queryError.value = undefined;
     const skip = Math.max(0, Math.floor(Number(query.value.skip) || 0));
     const limit = Math.max(1, Math.floor(Number(query.value.limit) || LISTED));
     loading.value = true;
@@ -147,6 +167,7 @@ async function upload() {
         const ending = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
         draft.value = { path, name, contentType: CONTENT_TYPES[ending] ?? "", metadata: "", duplicates: "keep" };
         draftError.value = undefined;
+        draftCheck.reset();
     } catch (cause) {
         report(cause);
     }
@@ -160,10 +181,7 @@ async function sendUpload() {
     const chosen = draft.value;
     if (!chosen) return;
     const name = chosen.name.trim();
-    if (!name) {
-        draftError.value = t("gridfs.error.name");
-        return;
-    }
+    if (!await draftCheck.attempt(name !== "" && metadataWrong.value === undefined)) return;
     let metadata: Doc | undefined;
     try {
         metadata = chosen.metadata.trim() ? documentOf(chosen.metadata, t("gridfs.metadata")) : undefined;
@@ -409,6 +427,8 @@ onMounted(load);
                 <span class="text-on-surface-variant">{{ $t("gridfs.filter") }}</span>
                 <input
                     v-model="query.filter"
+                    :aria-invalid="queryError?.field === 'filter' || undefined"
+                    :class="queryError?.field === 'filter' ? 'field-invalid' : ''"
                     class="field grow font-mono"
                     data-testid="gridfs-filter"
                     placeholder="{ filename: /report/ }"
@@ -419,6 +439,8 @@ onMounted(load);
                 <span class="text-on-surface-variant">{{ $t("gridfs.sort") }}</span>
                 <input
                     v-model="query.sort"
+                    :aria-invalid="queryError?.field === 'sort' || undefined"
+                    :class="queryError?.field === 'sort' ? 'field-invalid' : ''"
                     class="field grow min-w-0 font-mono"
                     data-testid="gridfs-sort"
                     spellcheck="false"
@@ -450,8 +472,8 @@ onMounted(load);
             >
                 <ButtonContent>{{ $t("action.apply") }}</ButtonContent>
             </ButtonRoot>
-            <FormError
-                :text="queryError"
+            <FieldError
+                :text="queryError?.text"
                 class="basis-full"
                 data-testid="gridfs-query-error"
             />
@@ -459,10 +481,12 @@ onMounted(load);
 
         <form
             v-if="draft"
+            ref="draftForm"
             @submit.prevent="sendUpload"
             class="shrink-0 mx-5 mb-2 p-3 rounded-sm border border-divider flex flex-col gap-2 text-[13px]"
             data-testid="gridfs-upload-form"
         >
+            <SectionMessage :text="draftError" />
             <div class="text-on-surface-variant truncate">
                 {{ $t("gridfs.uploadFrom", { path: draft.path }) }}
             </div>
@@ -470,9 +494,15 @@ onMounted(load);
                 <span>{{ $t("gridfs.name") }}:</span>
                 <input
                     v-model="draft.name"
+                    :aria-invalid="draftNameShown !== undefined || undefined"
+                    :class="draftNameShown ? 'field-invalid' : ''"
                     class="field"
                     data-testid="gridfs-upload-name"
                     spellcheck="false"
+                />
+                <FieldError
+                    :text="draftNameShown"
+                    class="col-start-2 -mt-1.5"
                 />
                 <span>{{ $t("gridfs.contentType") }}:</span>
                 <input
@@ -490,12 +520,20 @@ onMounted(load);
                     />
                 </div>
                 <span>{{ $t("gridfs.metadata") }}:</span>
-                <div class="h-20 rounded-sm bg-background border border-divider">
+                <div
+                    :aria-invalid="metadataShown ? true : undefined"
+                    :class="metadataShown ? 'border-error' : 'border-divider'"
+                    class="h-20 rounded-sm bg-background border"
+                >
                     <CodeEditor
                         v-model="draft.metadata"
                         :label="$t('gridfs.metadata')"
                     />
                 </div>
+                <FieldError
+                    :text="metadataShown"
+                    class="col-start-2 -mt-1.5"
+                />
             </div>
             <div class="flex items-center gap-2">
                 <ButtonRoot
@@ -513,7 +551,6 @@ onMounted(load);
                     <ButtonContent>{{ $t("action.cancel") }}</ButtonContent>
                 </ButtonRoot>
             </div>
-            <FormError :text="draftError" />
         </form>
 
         <!-- Not read: said in place of the content, never above it. -->

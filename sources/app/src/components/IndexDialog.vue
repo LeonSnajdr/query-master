@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { ButtonContent, ButtonRoot, DialogClose, DialogContent, DialogRoot, DialogTitle, SwitchRoot, SwitchThumb, SwitchTrack, TabsItem, TabsList, TabsPanel, TabsRoot } from "@vuetify/v0";
-import { computed, nextTick, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { backend, errorMessage } from "@/api";
 import { namesAsChoices } from "@/choice";
-import SectionMessage from "@/components/SectionMessage.vue";
 import CodeEditor from "@/components/CodeEditor.vue";
+import FieldError from "@/components/FieldError.vue";
 import IconButton from "@/components/IconButton.vue";
 import ChoiceField from "@/components/ChoiceField.vue";
 import CollationFields from "@/components/CollationFields.vue";
+import SectionMessage from "@/components/SectionMessage.vue";
+import { useFormCheck } from "@/composables/formCheck";
 import { useMessages } from "@/composables/messages";
 import type { IndexRequest } from "@/composables/dialogs";
 import type { Environment } from "@/shell/complete";
@@ -64,15 +66,50 @@ const environment = computed<Environment | undefined>(() => {
 const placeholderName = computed(() => defaultIndexName(indexKey(form.value.fields)));
 /** A partial filter takes the place of sparse: the server refuses both together. */
 const hasPartialFilter = computed(() => partialFilter.value.replace(/\s/g, "") !== "" && partialFilter.value.replace(/\s/g, "") !== "{}");
-const problems = computed(() => [...indexFormErrors(form.value), ...(form.value.sparse && hasPartialFilter.value ? ["indexDialog.error.sparsePartial"] : [])]);
-// A form without a field yet is how it starts, not a mistake to point out; saving waits for one.
+/** The partial filter, read as a document; a problem when it is none. */
+const partialFilterWrong = computed(() => {
+    if (!partialFilter.value.trim()) return false;
+    try {
+        return !isDoc(parseValue(partialFilter.value));
+    } catch {
+        return true;
+    }
+});
+const problems = computed(() => [
+    ...indexFormErrors(form.value),
+    ...(form.value.sparse && hasPartialFilter.value ? ["indexDialog.error.sparsePartial"] : []),
+    ...(partialFilterWrong.value ? ["indexDialog.error.partialFilter"] : [])
+]);
+const formElement = useTemplateRef("formElement");
+const check = useFormCheck(formElement);
+/** The problem of a field, once save was pressed: said under that field. */
+function problemOf(...keys: string[]): string | undefined {
+    if (!check.tried.value) return undefined;
+    const key = problems.value.find(problem => keys.includes(problem));
+    return key ? t(key) : undefined;
+}
+/** The tab that holds the field of a problem: saving with a problem opens it. */
+const TAB_OF: Partial<Record<string, typeof INDEX_TABS[number]>> = {
+    "indexDialog.error.weights": "text",
+    "indexDialog.error.bounds": "geo",
+    "indexDialog.error.bits": "geo"
+};
 /** Field names given more than once: their rows are framed red. */
 const duplicates = computed(() => {
+    if (!check.tried.value) return new Set<string>();
     const names = form.value.fields.map(row => row.field.trim()).filter(Boolean);
     return new Set(names.filter((name, index) => names.indexOf(name) !== index));
 });
-const ttlWrong = computed(() => problems.value.includes("indexDialog.error.ttl"));
-const shownProblems = computed(() => problems.value.filter(key => key !== "indexDialog.error.noField").map(key => t(key)));
+const fieldsProblem = computed(() => problemOf("indexDialog.error.noField", "indexDialog.error.duplicateField"));
+const ttlProblem = computed(() => problemOf("indexDialog.error.ttl", "indexDialog.error.ttlCompound"));
+const optionProblems = computed(() => ({
+    unique: problemOf("indexDialog.error.hashedUnique"),
+    sparse: problemOf("indexDialog.error.sparsePartial"),
+    hidden: undefined
+}));
+const partialFilterProblem = computed(() => problemOf("indexDialog.error.partialFilter"));
+const weightsProblem = computed(() => problemOf("indexDialog.error.weights"));
+const geoProblems = computed(() => ({ min: undefined, max: problemOf("indexDialog.error.bounds"), bits: problemOf("indexDialog.error.bits") }));
 const title = computed(() => {
     const request = props.request;
     if (!request) return "";
@@ -84,6 +121,7 @@ watch([open, () => props.request], async ([isOpen]) => {
     await nextTick();
     tab.value = "general";
     error.value = undefined;
+    check.reset();
     const source = props.request.index;
     form.value = source ? indexFormOf(source) : emptyIndexForm();
     // A copy needs a name of its own; the derived one would be taken.
@@ -109,12 +147,15 @@ function move(position: number, by: number) {
 
 async function save() {
     const request = props.request;
-    if (!request || problems.value.length > 0) return;
+    if (!request) return;
+    const first = problems.value[0];
+    if (first) tab.value = TAB_OF[first] ?? "general";
+    if (!await check.attempt(first === undefined)) return;
     error.value = undefined;
     busy.value = true;
     try {
-        const filter = partialFilter.value.trim() ? parseValue(partialFilter.value) : {};
-        if (!isDoc(filter)) throw new Error(`${t("indexDialog.partialFilter")}: ${t("document.error.notDocument")}`);
+        const parsed = partialFilter.value.trim() ? parseValue(partialFilter.value) : {};
+        const filter = isDoc(parsed) ? parsed : {};
         const spec = indexSpec({ ...form.value, partialFilter: filter });
         const create = async (index: Doc) => {
             const failure = replyError(await backend.runCommand(request.connectionId, request.database, { createIndexes: request.collection, indexes: [index] }));
@@ -143,6 +184,7 @@ async function save() {
     <DialogRoot v-model="open">
         <DialogContent class="dialog w-[min(94vw,36rem)]!">
             <form
+                ref="formElement"
                 @submit.prevent="save"
                 class="flex flex-col gap-4 text-[13px]"
             >
@@ -150,7 +192,7 @@ async function save() {
                     {{ title }}
                 </DialogTitle>
                 <SectionMessage
-                    :text="error ?? (shownProblems.join(' ') || undefined)"
+                    :text="error"
                     data-testid="index-error"
                 />
 
@@ -163,8 +205,8 @@ async function save() {
                         data-testid="index-field-row"
                     >
                         <div
-                            :aria-invalid="duplicates.has(row.field.trim()) || undefined"
-                            :class="duplicates.has(row.field.trim()) ? 'within-invalid' : ''"
+                            :aria-invalid="duplicates.has(row.field.trim()) || (fieldsProblem && !row.field.trim()) || undefined"
+                            :class="duplicates.has(row.field.trim()) || (fieldsProblem && !row.field.trim()) ? 'within-invalid' : ''"
                             class="grow min-w-0"
                         >
                             <ChoiceField
@@ -202,6 +244,7 @@ async function save() {
                             icon="i-lucide-x"
                         />
                     </div>
+                    <FieldError :text="fieldsProblem" />
                     <ButtonRoot
                         @click="addField"
                         class="btn-ghost self-start"
@@ -258,26 +301,43 @@ async function save() {
                                         :disabled="option === 'sparse' && hasPartialFilter && !form.sparse"
                                         :label="$t(`indexDialog.${option}`)"
                                     >
-                                        <SwitchTrack class="switch-track">
+                                        <SwitchTrack
+                                            :class="optionProblems[option] ? 'outline outline-1 outline-error' : ''"
+                                            class="switch-track"
+                                        >
                                             <SwitchThumb class="switch-thumb" />
                                         </SwitchTrack>
                                     </SwitchRoot>
+                                    <!-- A switch keeps no empty line: a problem of it is rare, the gaps stay even. -->
+                                    <FieldError
+                                        v-if="optionProblems[option]"
+                                        :text="optionProblems[option]"
+                                        class="col-start-2 -mt-1.5"
+                                    />
                                 </template>
                                 <span>{{ $t("indexDialog.ttl") }}:</span>
                                 <input
                                     v-model="form.ttl"
-                                    :aria-invalid="ttlWrong || undefined"
-                                    :class="ttlWrong ? 'field-invalid' : ''"
+                                    :aria-invalid="ttlProblem !== undefined || undefined"
+                                    :class="ttlProblem ? 'field-invalid' : ''"
                                     :placeholder="$t('indexDialog.ttl.placeholder')"
                                     class="field w-36"
                                     data-testid="index-ttl"
                                     inputmode="numeric"
                                 />
+                                <FieldError
+                                    :text="ttlProblem"
+                                    class="col-start-2 -mt-1.5"
+                                />
                             </div>
 
                             <div class="flex flex-col gap-1.5">
                                 <span>{{ $t("indexDialog.partialFilter") }}</span>
-                                <div class="h-28 rounded-sm bg-background border border-divider">
+                                <div
+                                    :aria-invalid="partialFilterProblem ? true : undefined"
+                                    :class="partialFilterProblem ? 'border-error' : 'border-divider'"
+                                    class="h-28 rounded-sm bg-background border"
+                                >
                                     <CodeEditor
                                         v-model="partialFilter"
                                         :environment
@@ -285,6 +345,7 @@ async function save() {
                                         :prefix="request ? `db.getCollection(${JSON.stringify(request.collection)}).find(` : undefined"
                                     />
                                 </div>
+                                <FieldError :text="partialFilterProblem" />
                             </div>
                         </TabsPanel>
 
@@ -319,7 +380,11 @@ async function save() {
                                     :options="versionOptions(['1', '2', '3'])"
                                 />
                                 <span class="self-start pt-1.5">{{ $t("indexDialog.text.weights") }}:</span>
-                                <div class="h-24 rounded-sm bg-background border border-divider">
+                                <div
+                                    :aria-invalid="weightsProblem ? true : undefined"
+                                    :class="weightsProblem ? 'border-error' : 'border-divider'"
+                                    class="h-24 rounded-sm bg-background border"
+                                >
                                     <CodeEditor
                                         v-model="form.text.weights"
                                         :label="$t('indexDialog.text.weights')"
@@ -327,6 +392,10 @@ async function save() {
                                         :readonly="!hasText"
                                     />
                                 </div>
+                                <FieldError
+                                    :text="weightsProblem"
+                                    class="col-start-2 -mt-1.5"
+                                />
                             </div>
                             <p
                                 v-if="!hasText"
@@ -346,11 +415,17 @@ async function save() {
                                     <span :class="hasFlat ? '' : 'opacity-50'">{{ $t(`indexDialog.geo.${bound}`) }}:</span>
                                     <input
                                         v-model="form.geo[bound]"
-                                        :class="hasFlat ? '' : 'opacity-50'"
+                                        :aria-invalid="geoProblems[bound] !== undefined || undefined"
+                                        :class="[hasFlat ? '' : 'opacity-50', geoProblems[bound] ? 'field-invalid' : '']"
                                         :disabled="!hasFlat"
                                         :placeholder="$t(`indexDialog.geo.${bound}.placeholder`)"
                                         class="field w-36"
                                         inputmode="decimal"
+                                    />
+                                    <FieldError
+                                        v-if="bound !== 'min'"
+                                        :text="geoProblems[bound]"
+                                        class="col-start-2 -mt-1.5"
                                     />
                                 </template>
                                 <span :class="hasSphere ? '' : 'opacity-50'">{{ $t("indexDialog.geo.sphereVersion") }}:</span>
@@ -379,7 +454,7 @@ async function save() {
                     <span class="grow" />
                     <ButtonRoot
                         @click="save"
-                        :disabled="busy || problems.length > 0"
+                        :disabled="busy"
                         class="btn-primary"
                         data-testid="index-save"
                     >

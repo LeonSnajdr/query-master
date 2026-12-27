@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { ButtonContent, ButtonRoot } from "@vuetify/v0";
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, onMounted, ref, shallowRef, useTemplateRef } from "vue";
 import { useI18n } from "vue-i18n";
 import { backend, errorMessage } from "@/api";
 import CodeEditor from "@/components/CodeEditor.vue";
 import ErrorState from "@/components/ErrorState.vue";
-import FormError from "@/components/FormError.vue";
+import FieldError from "@/components/FieldError.vue";
 import IconButton from "@/components/IconButton.vue";
 import RoleRows from "@/components/server/RoleRows.vue";
+import SectionMessage from "@/components/SectionMessage.vue";
 import { useDialogs } from "@/composables/dialogs";
+import { useFormCheck } from "@/composables/formCheck";
 import { useMessages } from "@/composables/messages";
 import { isDoc, toShell } from "@/shell/ejson";
 import type { Doc } from "@/shell/ejson";
@@ -48,13 +50,22 @@ function newPassword() {
 const loadError = shallowRef<string>();
 /** What the server said to the last save, beside the buttons. */
 const error = shallowRef<string>();
-/** Save was pressed: from then on what is missing is said, and its fields are framed. */
-const tried = shallowRef(false);
+const formElement = useTemplateRef("formElement");
+const check = useFormCheck(formElement);
 const busy = shallowRef(false);
 
 const existing = computed(() => selected.value !== undefined);
 const databases = computed(() => connections.sessions[props.tab.connectionId]?.databases.map(database => database.name) ?? []);
-const problems = computed(() => userFormErrors(form.value, existing.value));
+/** The custom data, read as a document; a problem when it is none. */
+const customDataProblem = computed(() => {
+    if (!customData.value.trim()) return undefined;
+    try {
+        return isDoc(parseValue(customData.value)) ? undefined : t("document.error.notDocument");
+    } catch (cause) {
+        return cause instanceof Error ? cause.message : String(cause);
+    }
+});
+const problems = computed(() => [...userFormErrors(form.value, existing.value), ...(customDataProblem.value ? ["users.error.customData"] : [])]);
 
 /** Until the first answer the list says it loads, not that there is nothing. */
 const loaded = shallowRef(false);
@@ -85,22 +96,21 @@ function choose(user?: Doc) {
     form.value = user ? userFormOf(user) : { user: "", password: "", roles: [{ role: "read", db: "" }] };
     customData.value = form.value.customData ? toShell(form.value.customData) : "{}";
     error.value = undefined;
-    tried.value = false;
+    check.reset();
 }
 
 /** A problem of the form, once save was pressed. */
 function missing(key: string): boolean {
-    return tried.value && problems.value.includes(key);
+    return check.tried.value && problems.value.includes(key);
 }
 
 async function save() {
-    tried.value = true;
-    if (problems.value.length > 0) return;
+    if (!await check.attempt(problems.value.length === 0)) return;
     error.value = undefined;
     busy.value = true;
     try {
-        const data = customData.value.trim() ? parseValue(customData.value) : {};
-        if (!isDoc(data)) throw new Error(`${t("users.customData")}: ${t("document.error.notDocument")}`);
+        const parsed = customData.value.trim() ? parseValue(customData.value) : {};
+        const data = isDoc(parsed) ? parsed : {};
         await backend.runCommand(props.tab.connectionId, props.tab.database, userCommand({ ...form.value, customData: data }, props.tab.database, existing.value));
         const name = form.value.user.trim();
         await load();
@@ -208,12 +218,17 @@ onMounted(async () => {
         </aside>
 
         <form
+            ref="formElement"
             @submit.prevent="save"
             class="grow min-w-0 overflow-y-auto px-6 py-4 flex flex-col gap-4 max-w-200"
         >
             <h2 class="m-0 text-[17px] font-normal text-on-surface-strong">
                 {{ existing ? $t("users.edit", { name: selected }) : $t("users.create", { database: tab.database }) }}
             </h2>
+            <SectionMessage
+                :text="error"
+                data-testid="user-error"
+            />
             <div class="form-grid">
                 <span>{{ $t("users.name") }}:</span>
                 <input
@@ -225,6 +240,10 @@ onMounted(async () => {
                     class="field disabled:opacity-60"
                     data-testid="user-name"
                     spellcheck="false"
+                />
+                <FieldError
+                    :text="missing('users.error.name') ? $t('users.error.name') : undefined"
+                    class="col-start-2 -mt-1.5"
                 />
                 <span>{{ $t(existing ? "users.newPassword" : "users.password") }}:</span>
                 <div class="flex items-center gap-1">
@@ -253,6 +272,10 @@ onMounted(async () => {
                         icon="i-lucide-dices"
                     />
                 </div>
+                <FieldError
+                    :text="missing('users.error.password') ? $t('users.error.password') : undefined"
+                    class="col-start-2 -mt-1.5"
+                />
             </div>
 
             <div class="flex flex-col gap-1.5">
@@ -266,12 +289,17 @@ onMounted(async () => {
 
             <div class="flex flex-col gap-1.5">
                 <span>{{ $t("users.customData") }}</span>
-                <div class="h-24 rounded-sm bg-background border border-divider">
+                <div
+                    :aria-invalid="missing('users.error.customData') ? true : undefined"
+                    :class="missing('users.error.customData') ? 'border-error' : 'border-divider'"
+                    class="h-24 rounded-sm bg-background border"
+                >
                     <CodeEditor
                         v-model="customData"
                         :label="$t('users.customData')"
                     />
                 </div>
+                <FieldError :text="missing('users.error.customData') ? customDataProblem : undefined" />
             </div>
 
             <p
@@ -300,10 +328,6 @@ onMounted(async () => {
                 >
                     <ButtonContent>{{ $t("users.drop") }}</ButtonContent>
                 </ButtonRoot>
-                <FormError
-                    :text="error ?? (tried ? problems.map(key => $t(key)).join(' ') || undefined : undefined)"
-                    data-testid="user-error"
-                />
             </div>
         </form>
     </div>
